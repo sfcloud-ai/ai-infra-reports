@@ -2728,6 +2728,94 @@
       "revision": 1,
       "fingerprint": "0b6ed420902cf430775cc285393bf0438fd72b2d4465b59e1c93476512690675",
       "content_sha256": "7da8bda28a7c7c95e150b2048d7f9ed4f5f0d5aaa539ab94d5da5285850b30f2"
+    },
+    {
+      "id": "2026-11-28-deepinfer-closed-pr-scope-20261128",
+      "event_key": "deepinfer-closed-pr-scope-20261128",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "c913586824083602f8889c2dc7a2f8769a9c36be3b2b1217cf91943d3522f14f",
+      "content_sha256": "591daea9b3839865f1e93628b500d2a4ec9d406939eeb1750eefb3fa6159d3cf"
+    },
+    {
+      "id": "2026-11-28-embodied-actual-search-and-lookback-20261128",
+      "event_key": "embodied-actual-search-and-lookback-20261128",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "381d892255ae9d6a8ea703e1a722a9314312472279bec72cfac8f30b65308183",
+      "content_sha256": "15c532a4bb982875ea957fd38c02883ec5a768106606549556f36053264b936c"
+    },
+    {
+      "id": "2026-11-28-hardware-intel-platform-scope-20261128",
+      "event_key": "hardware-intel-platform-scope-20261128",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "08834937704f7d80a870d439e353e807eb1e1fa3d68c8556e2b2fc82075cdc78",
+      "content_sha256": "48d970edaf1ff7e12fbd97299bf1ecab0ec0827e34ad10eb69dde1c13423ab10"
+    },
+    {
+      "id": "2026-11-28-model-official-hf-scope-20261128",
+      "event_key": "model-official-hf-scope-20261128",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "e167e26cc2fa7e9b10deacd8109c0c122aa5169cdaf2e2e233f6cb5c68543a4e",
+      "content_sha256": "c2edc7f3f14698f4f31a4099016e0385835c9da96dee63bd0ace6a4af477d496"
+    },
+    {
+      "id": "2026-11-28-sglang-pr-51185",
+      "event_key": "sglang-pr-51185",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "3f31d7b37f2d34158ff9b6c283fe0bd136069bd3b1a466f44d39a848e99874c7",
+      "content_sha256": "6e514abeb0a7fe45870127242eb2139d06ceef8eb38f3994f640717bcef1abac"
+    },
+    {
+      "id": "2026-11-28-sglang-pr-51728",
+      "event_key": "sglang-pr-51728",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "3c205857708e7783e1dbf5deee48cf3bd7adc00c9fe2a2162cc881533b1ceb3b",
+      "content_sha256": "8fe07a7f0601577144d702a14b9193fbb62e70079cfe06f2c860fdf183722b10"
+    },
+    {
+      "id": "2026-11-28-sglang-pr-53557",
+      "event_key": "sglang-pr-53557",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "152cc3255222e5a9cd71c6edeb5a2daa5c36ad7a0f2c22de401919d60cd7c970",
+      "content_sha256": "6b7e587d5eb3e297d1faa3efd0eb98197039f61ea0b3845263c955461ac6e333"
+    },
+    {
+      "id": "2026-11-28-small-model-hf-scope-20261128",
+      "event_key": "small-model-hf-scope-20261128",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "4bae587f8fc8b4e702aa8f8552f846ada526f71f81c1ffa3611db07bdf41041f",
+      "content_sha256": "c1b43fed6c101e10d3d7e64c0e88286f4202dbf60bb1f893c1df580544e612b5"
+    },
+    {
+      "id": "2026-11-28-vllm-pr-66502",
+      "event_key": "vllm-pr-66502",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "131ee89640a37cd8f9ab8bc1d820dedfe89b8d397c6a47e4abfa5766fea063e7",
+      "content_sha256": "240e62460b784575694a4388a51b9cd9fefdf8c438e94052c883bef4ce1fe386"
+    },
+    {
+      "id": "2026-11-28-vllm-pr-70187",
+      "event_key": "vllm-pr-70187",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "b3a9645c0a399fd037d8ee9d1db93f98b6ec236ba9d41ed91c607b1b9b181a71",
+      "content_sha256": "a2dcb33ba021241b150cfc568afd3d1a1b4f3334375c0904521b5c84122e3ca2"
+    },
+    {
+      "id": "2026-11-28-vllm-pr-70300",
+      "event_key": "vllm-pr-70300",
+      "date": "2026-11-28",
+      "revision": 1,
+      "fingerprint": "9b7dfe2658052514fc9c31740a7ad00c5e801240fe2b353ae9da812a02713da2",
+      "content_sha256": "04526542e25ba2c7cc65571e7d0304755573571336570120d17ef9c29bf907f1"
     }
   ]
 }
