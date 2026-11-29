@@ -2181,6 +2181,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-11-29/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-11-30",
+      "revision": 1,
+      "title": "AI Infra 晨报 · 2026-11-30",
+      "subtitle": "部分晨报｜覆盖缺口：架构、引擎。厂商文章连接失败，引擎72小时分页和部分正文未查全。跨仓四类各读两页。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：MoRI WRITE 按解码 DCP rank 写入 MLA KV",
+          "summary": "MoRI WRITE 按交错布局将 KV 写给实际持有它的解码 rank。作者的 8 张 MI355X 对照里，DeepSeek-R1 的解码 KV 容量约为原来的 3.9 倍。",
+          "sha256": "94f34d7c2423318d5b89c0141cfa19bc38061e5a28df2cff8b13008a413252f9",
+          "path": "reports/2026-11-30/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：等 10 GiB KV 配额下，RDNA4 Octave 的容量与吞吐",
+          "summary": "双 Radeon AI PRO R9700 的早期 dense 服务对照中，三个 Octave 档的 KV 容量约为 segmented FP8 的 2.0 至 2.49 倍，总输出吞吐高约 3.3% 至 3.9%。",
+          "sha256": "a3e04eded59ac7c309285cc97c1c48dbe08aab72e7fccfa88e688ff0e8f1fa00",
+          "path": "reports/2026-11-30/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：三家官方权重目录的主窗状态",
+          "summary": "GLM、DeepSeek、Qwen 各读官方 Hugging Face 作者目录首屏 100 条，所查范围无主窗内创建或修改。三个厂商的文章渠道出现连接失败。",
+          "sha256": "8fef2889ca75e798d40b1326b9ea0aa6beca7cf28cc8c9b704db9126ea1fcd08",
+          "path": "reports/2026-11-30/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：pi0.5 的推理减算与两篇实机论文回看",
+          "summary": "SGLang 合入 pi0.5 前缀末层优化，作者在 RTX 5090 上验证动作一致性。WISER-RL 与 DexEngine 均列入 168 小时回看。",
+          "sha256": "c330f126befffcd9e104aad55b6da1a727908bdc8cbbadb677b2dbbb095af9d2",
+          "path": "reports/2026-11-30/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：vLLM 接入 MiniCPM5-15B-A2.5B 推理",
+          "summary": "MiniCPM5 的总参数为 15B，激活参数为 2.5B。vLLM 合入 BF16 与 GPTQ INT4 的适配，作者在 H800 验证所列推理请求。",
+          "sha256": "a851fba4bcad585e984595063b143d7b86a1647680ea8cc556ddf2ba9ce71b0c",
+          "path": "reports/2026-11-30/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：四项主窗合入与三项开放提案",
+          "summary": "vLLM 合入 MoRI DCP、RDNA4 Octave 和 MiniCPM5 支持，SGLang 合入 pi0.5 末层推理优化。另有三项开放 PR 处于跟踪阶段。",
+          "sha256": "026cb7638829d8f6be743518ca8d9cca66b1c8aa6c90a970b8e0b5f96f625ce6",
+          "path": "reports/2026-11-30/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-11-30/"
     }
   ],
   "entries": [
@@ -7277,6 +7330,125 @@
       "article_id": "inference-engines",
       "fingerprint": "f01607157e8078da08c23ab1a80d73764c1b58a9f6dc09823b7d103a9b2f1dbb",
       "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-vllm-pr-64722",
+      "event_key": "vllm-pr-64722",
+      "title": "MoRI WRITE 将 MLA 的 KV 按 decode DCP rank 写入",
+      "summary": "MoRI WRITE 依照 block 的交错布局向解码 DCP rank 写入 MLA KV。作者在 DeepSeek-R1 和 8 张 MI355X 上报告解码 KV 容量约为原来的 3.9 倍。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/64722/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "2cee64b521eedc259c5a593146ed1d9e9cf50a8e54ad47ea50dda87b1750084b",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-vllm-pr-67844",
+      "event_key": "vllm-pr-67844",
+      "title": "ROCm Octave KV 支持 RDNA4 原生 HIP",
+      "summary": "Octave KV 增加 gfx1200、gfx1201 原生 HIP 路径。作者在双 R9700 每卡 10 GiB KV 的对照中报告三个 Octave 档总输出吞吐比 segmented FP8 高 3.3% 至 3.9%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/67844/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "84527009695509edabba667ba3b2c507d7d5c16ad10f5f65006593b5d16b618b",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-vllm-pr-69127",
+      "event_key": "vllm-pr-69127",
+      "title": "vLLM 接入 MiniCPM5-15B-A2.5B",
+      "summary": "实现 MiniCPM5-15B-A2.5B 推理，包括 gated GQA、FP32 sigmoid 路由和 DSpark。作者在 H800 上测 BF16 和 GPTQ INT4。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69127/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "46b5d165c3d2de38dd61641116e233f8d56ad48ae87a965436169fa1463dc24c",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-sglang-pr-53795",
+      "event_key": "sglang-pr-53795",
+      "title": "SGLang pi0.5 前缀末层只写保留的 K/V",
+      "summary": "pi0.5 只生成前缀末层会复用的 K/V。作者在 RTX 5090 上用八组固定观测比较动作，报告位级一致。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53795/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "3c9522148aaaffb7650c2a2d367d18d049b056489655208dfde7bb1d554a41b4",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-model-hf-scope-20261130",
+      "event_key": "model-hf-scope-20261130",
+      "title": "三家官方权重目录的主窗状态",
+      "summary": "各读取按修改时间倒序的首屏 100 条，所查范围无主窗内创建或修改。官方文章入口失败另列。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=deepseek-ai&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=zai-org&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "dbecce062928fcb63ccaf804dbddced192d7c89ca38c18bddaf7f526c55d8696",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-embodied-search-and-lookback-20261130",
+      "event_key": "embodied-search-and-lookback-20261130",
+      "title": "主窗检索与两篇论文的 168 小时回看",
+      "summary": "指定 24 小时与 72 小时 arXiv 查询均为零条，168 小时首屏取 20/26。查阅 WISER-RL 与 DexEngine 两篇 v1 的实验室试验。",
+      "source_urls": [
+        "https://arxiv.org/html/2611.33579v1",
+        "https://arxiv.org/html/2611.34043v1",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611222220+TO+202611292220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611262220+TO+202611292220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611282220+TO+202611292220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "bf9cb8347b82fb4919633b70c8b1931bcfc70b7a9bd5932d5ebb324064474d5f",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-small-model-hf-scope-20261130",
+      "event_key": "small-model-hf-scope-20261130",
+      "title": "Qwen 官方作者目录首屏状态",
+      "summary": "按修改时间倒序的首屏 100 条无主窗内创建或修改。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "2b7d75f8e9fa80bda01d2ebcb5e42f44db32997643730a76b161e062541321ba",
+      "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-30-deepinfer-closed-pr-scope-20261130",
+      "event_key": "deepinfer-closed-pr-scope-20261130",
+      "title": "DeepInfer 已关闭 PR 与历史基础设施索引",
+      "summary": "已查首屏 31 条，无主窗内合入。open-infra README 提供历史索引。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "b7855e4b4c77d4345f2ebea36d2465d8769f74133eb22338beba964acc975256",
+      "date": "2026-11-30",
       "revision": 1
     }
   ]
