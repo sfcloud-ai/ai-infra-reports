@@ -2816,6 +2816,94 @@
       "revision": 1,
       "fingerprint": "9b7dfe2658052514fc9c31740a7ad00c5e801240fe2b353ae9da812a02713da2",
       "content_sha256": "04526542e25ba2c7cc65571e7d0304755573571336570120d17ef9c29bf907f1"
+    },
+    {
+      "id": "2026-11-29-deepinfer-closed-pr-scope-20261129",
+      "event_key": "deepinfer-closed-pr-scope-20261129",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "f01607157e8078da08c23ab1a80d73764c1b58a9f6dc09823b7d103a9b2f1dbb",
+      "content_sha256": "948e827d3cff142b670ff4b9a15be7e8352d7910577c4bc6f6d587c8cb4b67f6"
+    },
+    {
+      "id": "2026-11-29-embodied-search-and-168h-lookback-20261129",
+      "event_key": "embodied-search-and-168h-lookback-20261129",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "35624a839918579510e43cc9ac32ee0edbf9711b0c5cdc5df298b0f795651cc4",
+      "content_sha256": "a6295a7497293c62b6d95200b1ac0fb7155d79f49c4c2cab27f1df166892cbc7"
+    },
+    {
+      "id": "2026-11-29-model-hf-directories-20261129",
+      "event_key": "model-hf-directories-20261129",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "81f5cd7b7b9e9a7b7a105aa577de0552402178abf1721c7b203be497eab75cbc",
+      "content_sha256": "49d46eca5dca36ea82b6ce3a79ea3e335dc1032922821d2c99b98217f4ccc4ff"
+    },
+    {
+      "id": "2026-11-29-sglang-pr-41871",
+      "event_key": "sglang-pr-41871",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "7a4422abcbd6931d4ef2b158aeef944e91ac1ca4a9f194beae8ded527c9045d4",
+      "content_sha256": "529f0955fff9ea15a41b6f33a77c21937e5398b16ad957f0ec569be88dc6be12"
+    },
+    {
+      "id": "2026-11-29-sglang-pr-45394",
+      "event_key": "sglang-pr-45394",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "6d274737540dffd3e38281109907afe7e1134ce647e45d350e7d3fafbc987b63",
+      "content_sha256": "423ad1866050a8ac8a709e6f696770cf8424c2502a1242850062768a6a6c6d8b"
+    },
+    {
+      "id": "2026-11-29-sglang-pr-53586",
+      "event_key": "sglang-pr-53586",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "475d5c83e47a72c296444a5722ece7026a929d44ffd768a9d85c670d15d654be",
+      "content_sha256": "b35afbe56dc92e760902b90bbae17920c1b3afa357edcbcce5183b3ea3381416"
+    },
+    {
+      "id": "2026-11-29-small-model-hf-scope-20261129",
+      "event_key": "small-model-hf-scope-20261129",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "ce81a47a88807e7de72a25cf4def298fdc649a294b1907d1fe04221a30f7ca3f",
+      "content_sha256": "db95287cc7e5d1fe9bf553f78067a9e1f6c687792a585b98ced04c3d85aa2f10"
+    },
+    {
+      "id": "2026-11-29-vllm-pr-66352",
+      "event_key": "vllm-pr-66352",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "c20f34ecbd38a815259ee7f794a5a84b1cd47fe0d7134eba1631bab20200bac3",
+      "content_sha256": "92e53dd2770bb989741e8cc34cefc4e60a825592f72f3d992c186f2c1b0d3e23"
+    },
+    {
+      "id": "2026-11-29-vllm-pr-68646",
+      "event_key": "vllm-pr-68646",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "9e553cbce6c1147f216530c8973ce5c920e6240df20523d869178929d880e3ae",
+      "content_sha256": "cfd2a15728cc7b43fc386937ecb037a60169baf0dc11b5fdd91a7783957f818f"
+    },
+    {
+      "id": "2026-11-29-vllm-pr-70185",
+      "event_key": "vllm-pr-70185",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "46d8cc9ec1a2b3bbeb925e782f3e7df201c7d8b62d4439d2817572af19e4ad1c",
+      "content_sha256": "b8d88797ac35aedef33b4c8f6aef4648d2d89ed0b566a5d09c4dbeb73058715a"
+    },
+    {
+      "id": "2026-11-29-vllm-pr-70349",
+      "event_key": "vllm-pr-70349",
+      "date": "2026-11-29",
+      "revision": 1,
+      "fingerprint": "2294dc5fa33e6569a2fb3c8d6107da730540b86cf7bdc09495dfe50f6db4d1c6",
+      "content_sha256": "4b69524482c2d6f7afa9b8b80a66f4b491635fef163df6f8c8cedefdee41750f"
     }
   ]
 }
