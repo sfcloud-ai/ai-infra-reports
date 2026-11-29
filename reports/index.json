@@ -2128,6 +2128,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-11-28/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-11-29",
+      "revision": 1,
+      "title": "AI Infra 晨报 · 2026-11-29",
+      "subtitle": "部分晨报｜覆盖缺口：架构、引擎。厂商文章连接失败，引擎72小时分页和部分正文未查全。跨仓四类各读两页。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：ROCm 恢复完整 KV，Mooncake 按 rank 本地恢复点租尾页",
+          "summary": "vLLM 在 ROCm 让可恢复规范 KV 的连接器接入 MiniMax mono decode。Mooncake 按各 rank 的本地恢复点租尾页，固定 8 GB store 中命中 token 数从 14,559,232 增至 16,227,072，占无容量上限对照的 89.7% 与 99.9%。",
+          "sha256": "a831e8b1e2cf6e939858a7dcf37112df0cbe12bb22d99bec3f39b1fcd232fb2a",
+          "path": "reports/2026-11-29/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：Inkling 2 在 Rubin 选择 SM107 MoE 内核",
+          "summary": "vLLM 按计算能力为 Rubin 选择独立的 FlashInfer SM107 内核表。作者在 FlashInfer 0.7.4 和配套修复下报告 77 个 MoE 测试、13 个模型测试及 252 个兼容检查通过。",
+          "sha256": "f3ba26fe0f72383d691a9e4f849398aef4974b4e85acc3101817b22082e96ffe",
+          "path": "reports/2026-11-29/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：DeepSeek 默认索引、Qwen4Exp FP8 Q 与 GLM 小批 MoE 的三项适配",
+          "summary": "DeepSeek-V4.1-Flash 的部分 BF16 预填充索引默认走 DeepSelect，Qwen4Exp 从准备算子直接产出 FP8 Q，GLM-5.3-Flash 在 gfx950 上精简小批 MoE 解码。",
+          "sha256": "8363df370e332340129e0de1babe7d4d7c9762b371477d27fd34045fdda80764",
+          "path": "reports/2026-11-29/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：两项 168 小时回看的实机验证",
+          "summary": "主窗与 72 小时 arXiv 查询均返回零条，LeRobot 首屏无主窗合入。168 小时回看读到两篇作者论文，分别核对 Co-World 的跨平台成功次数与 Ground Your Steps 的采样对照。",
+          "sha256": "064eeb21aa8a2aaf3e1aee9e9c8ee75cbaab5cf26887bee907c11b7e628346e8",
+          "path": "reports/2026-11-29/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：Qwen 官方目录首屏无主窗内修改",
+          "summary": "按修改时间倒序读取 Qwen 官方作者目录 100 条，首屏无主窗内创建或修改。当前证据不足以支持新权重发布或质量成本排序。",
+          "sha256": "06d7fad77077f08ab460490565ef0dfc87cd57aeb68865a202920bf5f3950d98",
+          "path": "reports/2026-11-29/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：SGLang Diffusion 加入可选的顺序阶段部署",
+          "summary": "SGLang Diffusion 可按顺序阶段分组部署。各组传递请求上下文，张量经 Mooncake，元数据走 CPU RPC。vLLM、SGLang 的其他合入按专题交叉引用，DeepInfer 保留已查范围。",
+          "sha256": "1c594be71e3a17a8b4e01b80f724081d5b3647253a7ac9a8b40f18eaffdf73d8",
+          "path": "reports/2026-11-29/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-11-29/"
     }
   ],
   "entries": [
@@ -7062,6 +7115,168 @@
       "article_id": "inference-engines",
       "fingerprint": "c913586824083602f8889c2dc7a2f8769a9c36be3b2b1217cf91943d3522f14f",
       "date": "2026-11-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-vllm-pr-68646",
+      "event_key": "vllm-pr-68646",
+      "title": "vLLM 在 ROCm 为 MiniMax mono decode 接通 UMBP KV",
+      "summary": "ROCm 上的 MiniMax mono decode 在各连接器可恢复完整同布局 KV 时启用。作者以 4 张 MI350X、TP4 验证 UMBP 恢复。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/68646/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "9e553cbce6c1147f216530c8973ce5c920e6240df20523d869178929d880e3ae",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-sglang-pr-53586",
+      "event_key": "sglang-pr-53586",
+      "title": "Mooncake 按各 rank 本地恢复点租尾页",
+      "summary": "按各 rank 本地恢复点租尾页。固定 8 GB store 的作者对照中，缓存命中 token 从 14,559,232 增至 16,227,072，占无容量上限对照的 89.7% 与 99.9%，查找 P50 也增加。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53586/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "475d5c83e47a72c296444a5722ece7026a929d44ffd768a9d85c670d15d654be",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-vllm-pr-70185",
+      "event_key": "vllm-pr-70185",
+      "title": "Inkling 2 在 Rubin 使用独立 SM107 MoE 内核表",
+      "summary": "Inkling 2 按计算能力选择独立的 FlashInfer SM107 MoE 内核表。作者的 Rubin 验证包含 FlashInfer 0.7.4 和 #69666 配套修复。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70185/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "46d8cc9ec1a2b3bbeb925e782f3e7df201c7d8b62d4439d2817572af19e4ad1c",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-vllm-pr-66352",
+      "event_key": "vllm-pr-66352",
+      "title": "DeepSeek-V4.1-Flash 的 SM100/103 BF16 prefill 索引默认走 DeepSelect",
+      "summary": "SM100/103 的自动模式对 BF16 预填充 logits 使用 DeepSelect。两张 B300 的长前缀对照中，作者报告中位首 token 时延降低 3.4% 至 5.3%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/66352/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "c20f34ecbd38a815259ee7f794a5a84b1cd47fe0d7134eba1631bab20200bac3",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-vllm-pr-70349",
+      "event_key": "vllm-pr-70349",
+      "title": "Qwen4Exp 的 FP8 KV 路径直接从融合准备算子产出 FP8 Q",
+      "summary": "NVIDIA FP8 cache 路径从融合准备算子直接产出 FP8 Q，使 SM100/103 预填充可使用 FlashInfer PrimTS。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70349/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "2294dc5fa33e6569a2fb3c8d6107da730540b86cf7bdc09495dfe50f6db4d1c6",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-sglang-pr-41871",
+      "event_key": "sglang-pr-41871",
+      "title": "GLM-5.3-Flash 在 gfx950 精简小批 decode 的 MoE 启动",
+      "summary": "gfx950 小批 MXFP4 MoE 用专用内核读取 BF16 activation，稍大批次可融合排序与首段量化。作者在 MI355X TP4、并发 4 时报告中位 ITL 从 8.73 降至 8.33 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/41871/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "7a4422abcbd6931d4ef2b158aeef944e91ac1ca4a9f194beae8ded527c9045d4",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-sglang-pr-45394",
+      "event_key": "sglang-pr-45394",
+      "title": "SGLang Diffusion 加入可选的顺序阶段部署",
+      "summary": "SGLang Diffusion 可显式开启实验性顺序阶段部署。各组只装载本组组件，跨组上下文的张量经 Mooncake，元数据走 CPU RPC。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/45394/files?page=1&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "6d274737540dffd3e38281109907afe7e1134ce647e45d350e7d3fafbc987b63",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-model-hf-directories-20261129",
+      "event_key": "model-hf-directories-20261129",
+      "title": "三家官方 Hugging Face 目录的主窗状态",
+      "summary": "GLM、DeepSeek、Qwen 各读按修改时间倒序的首屏 100 条，三页均无主窗内创建或修改。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=deepseek-ai&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=zai-org&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "81f5cd7b7b9e9a7b7a105aa577de0552402178abf1721c7b203be497eab75cbc",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-embodied-search-and-168h-lookback-20261129",
+      "event_key": "embodied-search-and-168h-lookback-20261129",
+      "title": "主窗检索与两篇 168 小时回看",
+      "summary": "24 小时和 72 小时检索均返回零条，LeRobot 首屏无主窗内合入。168 小时首屏读到 28 条中的 20 条，核对两篇作者原文。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/html/2611.34148v1",
+        "https://arxiv.org/html/2611.34302v1",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611212220+TO+202611282220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611252220+TO+202611282220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611272220+TO+202611282220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "35624a839918579510e43cc9ac32ee0edbf9711b0c5cdc5df298b0f795651cc4",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-small-model-hf-scope-20261129",
+      "event_key": "small-model-hf-scope-20261129",
+      "title": "Qwen 官方作者目录首屏状态",
+      "summary": "按修改时间倒序的首屏 100 条无主窗内创建或修改，未核得同条件质量与成本对照。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "ce81a47a88807e7de72a25cf4def298fdc649a294b1907d1fe04221a30f7ca3f",
+      "date": "2026-11-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-11-29-deepinfer-closed-pr-scope-20261129",
+      "event_key": "deepinfer-closed-pr-scope-20261129",
+      "title": "DeepInfer 已关闭 PR 与历史基础设施索引",
+      "summary": "已查首屏 32 项，无主窗内合入。open-infra README 只支持历史索引范围。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "f01607157e8078da08c23ab1a80d73764c1b58a9f6dc09823b7d103a9b2f1dbb",
+      "date": "2026-11-29",
       "revision": 1
     }
   ]
