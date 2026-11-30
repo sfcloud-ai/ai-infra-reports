@@ -2234,6 +2234,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-11-30/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-01",
+      "revision": 1,
+      "title": "AI Infra 晨报 · 2026-12-01",
+      "subtitle": "部分晨报｜覆盖缺口：架构、引擎。厂商文章连接失败，引擎72小时分页及部分正文未查全。四类跨仓各读两页。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：CPU KV 淘汰换索引，LMCache 拆开借用与共享目录",
+          "summary": "vLLM 以有序索引替代 CPU KV LRU 的全量堆重建。LMCache 的两项合入分别定义远端 KV 借用接口、修复共享目录的退出清理。",
+          "sha256": "468fb971b9aa9b4187fdb9bf4b2effba071bcf45a835e7d28153f9f0b0f7b4bb",
+          "path": "reports/2026-12-01/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：A100 的 E4M3 KV 容量与 MI300X、MI325X 的单卡 FP8 条件",
+          "summary": "Inkling 2 在 Ampere/Ada 加入可选 E4M3 KV。A100 的容量、单次内核和服务输出分开列，MI300X 与 MI325X 的数字仅对应作者的 Qwen FP8 单卡对照。",
+          "sha256": "06c7982eeda5dcf8693ab1ff5eaf62478b0fc931ab82feb63b60f183b8bc63e5",
+          "path": "reports/2026-12-01/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：FlashInfer KDA 在预填充内部保存间隔检查点",
+          "summary": "vLLM 让 GLM5Next 与 KimiK3 的 FlashInfer KDA 预填充路径导出中间状态。B300 验证分别使用 GLM-5.3-Flash 真权重和 Kimi-K3-8L dummy。",
+          "sha256": "687bce088eea81768c6e634aa44c6f2e0b1452280110f681e8684df14286b220",
+          "path": "reports/2026-12-01/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：三篇 168 小时回看的抓取、奖励与策略时延",
+          "summary": "指定 arXiv 24 小时及 72 小时查询均为零。本页回看三篇 v1，分别核对 FOCUS 的抓取成功率、反事实奖励的数据来源与 MoT 的动作块时延。",
+          "sha256": "1a6f9fad87c20e0bdfff3737e8b84a20d4e2b4d8dfaa001d4f7cabdca3b614d0",
+          "path": "reports/2026-12-01/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：SM100/SM103 默认 MHA 为 Phi 与 MiniLM 避开不支持的形状",
+          "summary": "SGLang 检查 full 和 SWA 的 head dim。K/V 宽度不等的组合仍走 FA4，对称组合按实际支持形状选择 trtllm_mha、FA4 或 Triton。",
+          "sha256": "d426e6248ec93f404cd0108d75f5badbd3f0439f1a37db77468591552471cdb4",
+          "path": "reports/2026-12-01/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：SGLang 对齐 Qwen4 的验证与 PP 提交状态行",
+          "summary": "SGLang 修复 Qwen4 推测解码的状态行错位，开放提案 #54094 只跟踪 L3 读取合并。DeepInfer 记录已查 PR 和官方 README 的离线支持范围。",
+          "sha256": "c3bae5e9969ef5c1cb25b00b37a15f4bddf8999fa539222c457f221acea0d232",
+          "path": "reports/2026-12-01/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-01/"
     }
   ],
   "entries": [
@@ -7449,6 +7502,169 @@
       "article_id": "inference-engines",
       "fingerprint": "b7855e4b4c77d4345f2ebea36d2465d8769f74133eb22338beba964acc975256",
       "date": "2026-11-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-vllm-pr-69540",
+      "event_key": "vllm-pr-69540",
+      "title": "vLLM 的 CPU KV LRU 取消全量堆重建",
+      "summary": "CPU KV LRU 用精确有序索引保存驱逐顺序。作者在 200 万块、7,000 请求、无活跃保留租约的同操作流 CPU 回放中，记录最长结束回调由 3.008 秒降至 0.289 秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69540/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "6bde6dce93e30f2671b735c6a3c4ddff1a603ea717e4d3557715d3e86bf0b0f0",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-lmcache-pr-6411",
+      "event_key": "lmcache-pr-6411",
+      "title": "LMCache 合入借用远端 KV 的 L2 adapter",
+      "summary": "LMCache 的 p2p_gdr L2 adapter 支持借用远端只读 KV 和经 NIXL 批量读取。当前为四部分中的第一段，尚无路由调用。",
+      "source_urls": [
+        "https://api.github.com/repos/LMCache/LMCache/pulls/6411/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "47b4d428d54910a10bed567e0d875cb4f0b5cd885b250e1f17e56d1494916a29",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-lmcache-pr-7031",
+      "event_key": "lmcache-pr-7031",
+      "title": "LMCache 共享 NIXL 存储不在单节点 close 时删除同路文件",
+      "summary": "LMCache dynamic NIXL 共享目录要求持久化。节点退出时跳过可能删除其他节点活跃临时文件的清理。",
+      "source_urls": [
+        "https://api.github.com/repos/LMCache/LMCache/pulls/7031/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "31f939605ea509b6edc902029486fc577d9ceb8f00acb8f280d0d8564aa1b218",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-vllm-pr-70581",
+      "event_key": "vllm-pr-70581",
+      "title": "Inkling 2 在 Ampere/Ada 增加可选 E4M3 KV",
+      "summary": "Inkling 2 新增 Ampere/Ada 可选 E4M3FN KV，DSpark draft KV 仍用 BF16。作者 A100 80 GB 的 262K 配置报告容量由 1,069,021 增至 1,691,075 token。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70581/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "5051be74a32a5acc7f3a408508c61593a22116885b53d6ace571cd4bcc8a27ac",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-vllm-pr-65021",
+      "event_key": "vllm-pr-65021",
+      "title": "Qwen3.8-27B recipe 补 MI300X 与 MI325X 单卡 FP8 条件",
+      "summary": "Qwen3.8-27B 的 FP8 recipe 增加 MI300X、MI325X 单卡 TP1 条件。作者在各自同配置的 AITER 开关对照中报告吞吐变化。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/65021/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "4c56a1b38369e7fc4f4b7f46a499f129f71f772cf79ca0c4d4e5403f4124e1d3",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-vllm-pr-70664",
+      "event_key": "vllm-pr-70664",
+      "title": "FlashInfer KDA 在 prefill 内导出间隔检查点",
+      "summary": "FlashInfer CuTe DSL KDA 在预填充内导出 32 token 对齐的卷积和 recurrent 检查点，并在启动时注册 JIT warmup。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70664/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "703679bd4d020568a4aaab851e1b1784e34d1c92786841384e7feb09463e64c6",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-sglang-pr-51216",
+      "event_key": "sglang-pr-51216",
+      "title": "Qwen4 的 fused verify 与 PP commit 使用一致的状态行",
+      "summary": "Qwen4 fused verify 与 PP commit 对齐 request-pool row，padding 使用保留行 0，补丁增加对应回归。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51216/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "512d7730c9108623f2cd633ed2e00215c3fdf00377746879158efd49379be3e6",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-sglang-pr-52653",
+      "event_key": "sglang-pr-52653",
+      "title": "SM100 对未覆盖的 MHA head dim 回退 FA4 或 Triton",
+      "summary": "默认 MHA 中，非对称 K/V 宽度保留既有 FA4 路径，SM100/SM103 的对称组合按 full 和 SWA 的 head dim 选择后端。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/52653/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "93e76ce13dc5f11e08251153af1e3bb87ddc8f506e0d01014e2b63952c007c1c",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-model-official-weight-scope-20261201",
+      "event_key": "model-official-weight-scope-20261201",
+      "title": "GLM、DeepSeek 与 Qwen 官方目录范围",
+      "summary": "三家 Hugging Face 作者目录各读取按修改时间倒序的首屏 100 条，所查条目无主窗内创建或修改。厂商文章渠道另有失败。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=deepseek-ai&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified",
+        "https://huggingface.co/api/models?author=zai-org&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "7dd4a56ba12a9ccd1ca0ce4472d651346dbefdcc9b43345247422355b0acf3b0",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-embodied-search-and-lookback-20261201",
+      "event_key": "embodied-search-and-lookback-20261201",
+      "title": "当窗检索与三篇具身论文的 168 小时回看",
+      "summary": "24 小时和 72 小时查询均为零，168 小时首屏取 20/29。本期阅读 FOCUS、反事实失败奖励与 MoT 三篇作者 v1。",
+      "source_urls": [
+        "https://arxiv.org/html/2611.35840v1",
+        "https://arxiv.org/html/2611.36563v1",
+        "https://arxiv.org/html/2611.37247v1",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611232220+TO+202611302220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611272220+TO+202611302220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611292220+TO+202611302220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "721fb3dfaae0ebb70bb373aefc500477c2feca9d2e693896e02614b29a7c85da",
+      "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-01-deepinfer-closed-pr-and-support-20261201",
+      "event_key": "deepinfer-closed-pr-and-support-20261201",
+      "title": "DeepInfer 官方 PR 与离线支持范围",
+      "summary": "已查首屏 32 条，无主窗内合入。官方 README 描述 DeepSeek-V4.1-Flash 离线推理与注意力 DP。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "3852ec70433c803b25f4c94ccbe528a53ed3acd406a611c52edb38dc3e36103b",
+      "date": "2026-12-01",
       "revision": 1
     }
   ]
