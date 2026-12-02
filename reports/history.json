@@ -2968,6 +2968,94 @@
       "revision": 1,
       "fingerprint": "46b5d165c3d2de38dd61641116e233f8d56ad48ae87a965436169fa1463dc24c",
       "content_sha256": "8948805d344cff8df63a838860d56cd7be4a66437179ba22e62bda9ef2cb62b1"
+    },
+    {
+      "id": "2026-12-01-deepinfer-closed-pr-and-support-20261201",
+      "event_key": "deepinfer-closed-pr-and-support-20261201",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "3852ec70433c803b25f4c94ccbe528a53ed3acd406a611c52edb38dc3e36103b",
+      "content_sha256": "a3e6c130c48075c1aa5bedb312b360fdb9301c6c889dfe8c739958762c1da1a4"
+    },
+    {
+      "id": "2026-12-01-embodied-search-and-lookback-20261201",
+      "event_key": "embodied-search-and-lookback-20261201",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "721fb3dfaae0ebb70bb373aefc500477c2feca9d2e693896e02614b29a7c85da",
+      "content_sha256": "31561b8c1fd8bb4d61515f89c473a27723ea9ddbb42d9697b089e7b735c7e2f2"
+    },
+    {
+      "id": "2026-12-01-lmcache-pr-6411",
+      "event_key": "lmcache-pr-6411",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "47b4d428d54910a10bed567e0d875cb4f0b5cd885b250e1f17e56d1494916a29",
+      "content_sha256": "a69245460b8672cebfb7866d9518ba3c74164f938a4a26f3de14f9dde5c5a572"
+    },
+    {
+      "id": "2026-12-01-lmcache-pr-7031",
+      "event_key": "lmcache-pr-7031",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "31f939605ea509b6edc902029486fc577d9ceb8f00acb8f280d0d8564aa1b218",
+      "content_sha256": "00c3bf5e4d489fbcf3779bb453e46d3aaa104d87d1fc2f40b9bd591a812eb715"
+    },
+    {
+      "id": "2026-12-01-model-official-weight-scope-20261201",
+      "event_key": "model-official-weight-scope-20261201",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "7dd4a56ba12a9ccd1ca0ce4472d651346dbefdcc9b43345247422355b0acf3b0",
+      "content_sha256": "e128e637c0ecee5d1c146e2f5e3e9d2b609cac48c332e9246d42956ac3beba31"
+    },
+    {
+      "id": "2026-12-01-sglang-pr-51216",
+      "event_key": "sglang-pr-51216",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "512d7730c9108623f2cd633ed2e00215c3fdf00377746879158efd49379be3e6",
+      "content_sha256": "99439d72b7d081f45d52bbdf0fd1211fe27dc68dd2c09c8ea82e541fe5f8e652"
+    },
+    {
+      "id": "2026-12-01-sglang-pr-52653",
+      "event_key": "sglang-pr-52653",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "93e76ce13dc5f11e08251153af1e3bb87ddc8f506e0d01014e2b63952c007c1c",
+      "content_sha256": "0b85b6fcf588ae81435829f3a6f5ed7fd76f4211720135cfbed4caeef9c3f4a8"
+    },
+    {
+      "id": "2026-12-01-vllm-pr-65021",
+      "event_key": "vllm-pr-65021",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "4c56a1b38369e7fc4f4b7f46a499f129f71f772cf79ca0c4d4e5403f4124e1d3",
+      "content_sha256": "c0499834a42732ef2fafeacd0fcaf7492d30e6ffbe2928987f2a562634801a08"
+    },
+    {
+      "id": "2026-12-01-vllm-pr-69540",
+      "event_key": "vllm-pr-69540",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "6bde6dce93e30f2671b735c6a3c4ddff1a603ea717e4d3557715d3e86bf0b0f0",
+      "content_sha256": "4e29ca8f6dcdefbce7c18e267da6813ce29ece882a87f6fdc165b46e75db4124"
+    },
+    {
+      "id": "2026-12-01-vllm-pr-70581",
+      "event_key": "vllm-pr-70581",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "5051be74a32a5acc7f3a408508c61593a22116885b53d6ace571cd4bcc8a27ac",
+      "content_sha256": "d23494ee272b8c3fdf77a3072498776e0a138988e54acd02d337dc0a70c8732f"
+    },
+    {
+      "id": "2026-12-01-vllm-pr-70664",
+      "event_key": "vllm-pr-70664",
+      "date": "2026-12-01",
+      "revision": 1,
+      "fingerprint": "703679bd4d020568a4aaab851e1b1784e34d1c92786841384e7feb09463e64c6",
+      "content_sha256": "b98c9224bf42ff6eac6105bbf852c4042e76a8d2132334f4319813280718f188"
     }
   ]
 }
