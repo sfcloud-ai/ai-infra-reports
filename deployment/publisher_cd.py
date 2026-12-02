@@ -425,11 +425,66 @@ def snapshot(path, settled=True, *, fingerprint=True):
                 for archive_hash, request, source_ts, size in database.execute(
                         "SELECT hash,request_id,source_ts,length(bytes) FROM research_archives WHERE file_id='t4-sha256:'||hash"):
                     key = 'archive:' + archive_hash + ':'
-                    records = list(database.execute("""SELECT operation_key,operation_id,phase,input,input_hash,native_result
+                    records = list(database.execute("""SELECT operation_key,operation_id,phase,input,input_hash,native_result,owner_id,epoch
                         FROM research_control_ops WHERE request_id=? AND kind='native' AND operation_key IN (?,?,?)""",
                         (request, key + 'ticket', key + 'post', key + 'complete')))
                     phases = {row[0]: row[1:] for row in records}
                     ticket = phases.get(key + 'ticket')
+                    completion_marker = re.fullmatch(r't4-receipt:([0-9a-f-]{36}):complete:([0-9a-f-]{36}):([0-9a-f-]{36}):(.+)', source_ts)
+                    if completion_marker:
+                        post, complete = phases.get(key + 'post'), phases.get(key + 'complete')
+                        if (len(records) != 3 or not all((ticket, post, complete))
+                                or (ticket[0], post[0], complete[0]) != completion_marker.group(1, 2, 3)
+                                or (ticket[1], post[1], complete[1]) != ('acknowledged', 'acknowledged', 'intent')
+                                or not ticket[4] or not post[4] or complete[4] is not None):
+                            raise ValueError('host_archive_native_claim_conflict')
+                        original = json.loads(ticket[4])
+                        original_file = original.get('file_id') or ''
+                        if (not re.fullmatch(r'F[A-Z0-9]+', original_file) or original !=
+                                {'file_id': original_file, 'source_ts': None, 'bytes': size, 'sha256': archive_hash}
+                                or json.loads(post[4]) != original):
+                            raise ValueError('host_archive_native_claim_conflict')
+                        for step, record in [('ticket', ticket), ('post', post), ('complete', complete)]:
+                            if (hashlib.sha256(record[2].encode()).hexdigest() != record[3]
+                                    or json.loads(record[2]) != {'archive_sha256': archive_hash, 'permit_id': None,
+                                        'step': step, 'file_id': None if step == 'ticket' else original_file,
+                                        'source_ts': None, 'bytes': size, 'sha256': archive_hash}):
+                                raise ValueError('host_archive_native_claim_conflict')
+                        prefix = '!ai-research control-receipt '
+                        replies = database.execute("""SELECT e.source_ts,e.reply_ts,e.reply_text,c.command_id,c.hash,c.bytes,c.result
+                            FROM research_control_events e JOIN research_control_commands c
+                              ON c.command_id=e.command_id AND c.hash=e.hash AND c.bytes=e.bytes
+                            WHERE c.request_id=? AND e.phase='sent' AND json_extract(CAST(c.bytes AS TEXT),'$.action') IN ('reserve','resume')
+                               AND c.result LIKE ?""", (request, '%' + complete[0] + '%'))
+                        grant = {'operation_id': complete[0], 'kind': 'native', 'key': key+'complete', 'input_sha256': complete[3]}
+                        for sent, replied, raw, command_id, digest, wire, result in replies:
+                            if (not re.fullmatch(r'\d{10}\.\d{6}', sent or '') or
+                                    not re.fullmatch(r'\d{10}\.\d{6}', replied or '') or replied <= sent
+                                    or not (raw or '').startswith(prefix) or hashlib.sha256(wire).hexdigest() != digest):
+                                continue
+                            reply = json.loads(raw[len(prefix):])
+                            if reply.pop('source_ts',None) != sent or reply != json.loads(result):
+                                continue
+                            cmd, run = json.loads(wire), reply.get('run') or {}
+                            issued = cmd.get('owner_id'), cmd.get('epoch')
+                            epoch = issued[1]
+                            is_epoch = type(epoch) in (int, float) and 0 <= epoch <= 1000000 and int(epoch) == epoch
+                            args = cmd.get('args',{})
+                            reservation = (cmd.get('action') == 'reserve' and issued == complete[5:7]
+                                and {**grant,'input':json.loads(complete[2]),'max_seconds':0} in args.get('operations',[]))
+                            resumption = (cmd.get('action') == 'resume' and is_epoch and epoch >= complete[6]
+                                and args == {'operation_id': complete[0]})
+                            if ((reservation or resumption) and cmd.get('command_id') == command_id and cmd.get('request_id') == request
+                                    and re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', issued[0] or '') and is_epoch
+                                    and reply.get('command_id') == command_id and reply.get('command_sha256') == digest
+                                    and reply.get('request_id') == request and reply.get('status') == 'committed'
+                                    and reply.get('dispatch_granted') is True and not reply.get('replayed') and not reply.get('grant_expired')
+                                    and (run.get('request_id'),run.get('owner_id'),run.get('epoch')) == (request,*issued)
+                                    and grant in reply.get('operations',[])):
+                                break
+                        else:
+                            raise ValueError('host_archive_native_claim_conflict')
+                        continue
                     if key + 'complete' in phases or ticket and ticket[1] != 'acknowledged':
                         raise ValueError('host_archive_native_claim_conflict')
                     post = phases.get(key + 'post')
@@ -1004,6 +1059,8 @@ def compatibility(config, release, operation, expected):
         with closing(sqlite3.connect(database)) as isolated:
             if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,85,1)=':'").fetchone():
                 script += "if(host.HOST_ARCHIVE_UNKNOWN_POST_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
+            if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,49,9)='complete:'").fetchone():
+                script += "if(host.HOST_ARCHIVE_COMPLETION_INTENT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
 
         script += "const {DatabaseSync}=await import('node:sqlite');const archives=await import('./scripts/research-archive.mjs');const archiveDb=new DatabaseSync('/probe/handoff.sqlite',{readOnly:true});try{archives.verifyStoredHostArchives(archiveDb)}finally{archiveDb.close()};"
     if needs_pages:
@@ -1292,13 +1349,16 @@ def enable_report_parts(config, commit):
     return {"status": "report_parts_enabled", "commit": commit, **outcome}
 
 
-def receive_host_archive(config, commit, request, operation, file_id, sha256, last_control):
+def receive_host_archive(config, commit, request, operation, file_id, sha256, last_control, pause_through=None):
     release = active_admin_release(config, commit, stopped=True)
     script = ("import{receiveStagedHostArchive,receiptFailure}from'./deployment/receive-host-research-archive.mjs';"
               "import{isHandoffLockBusy}from'./scripts/handoff-lock.mjs';"
               "try{console.log(JSON.stringify(await receiveStagedHostArchive(...process.argv.slice(1))));}"
               "catch(e){console.log(JSON.stringify(isHandoffLockBusy(e)?{lock_busy:true}:receiptFailure(e)));}")
-    return run_admin(config, release, script, [request, operation, file_id, sha256, last_control, config["state"]], timeout=None)
+    args = [request, operation, file_id, sha256, last_control, config["state"]]
+    if pause_through is not None:
+        args.append(pause_through)
+    return run_admin(config, release, script, args, timeout=None)
 
 
 def run_admin(config, release, script, args, *, timeout=60):
@@ -1319,7 +1379,8 @@ def main():
     import fcntl
     args = sys.argv[1:]
     activation = len(args) == 2 and args[0] == "enable-report-parts" and SHA.fullmatch(args[1])
-    receipt = len(args) == 7 and args[0] == 'receive-host-archive' and SHA.fullmatch(args[1])
+    receipt = (len(args) in (7, 8) and args[0] == 'receive-host-archive' and SHA.fullmatch(args[1])
+               and (len(args) == 7 or re.fullmatch(r'\d{10}\.\d{6}', args[7])))
     if sys.platform != "linux" or os.getuid() != 0 or (args != ["tick"] and not (activation or receipt)):
         raise ValueError("fixed_linux_cd_entry_required")
     config = load_config()

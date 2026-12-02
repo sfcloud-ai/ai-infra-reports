@@ -236,3 +236,40 @@ explicit begin-time activation, not an automatic startup/CD ledger migration.
 ### Operator recovery for an unconfirmed archive upload
 
 For an archive that already has an original Slack POST intent but has no confirmed result or completion intent, T4 can now record custody of the exact original bytes through the existing `receive-host-archive` command. The operator must use the acknowledged ticket, Slack file ID, exact hash, byte count, and the original last mutation timestamp. This path still requires a quiesced Publisher, a caught-up intake scan and no competing mutation, recovery or upload. It makes no Slack call. The returned host receipt includes `original_post_operation_id` and `original_post_outcome: "unknown"`; the original POST stays unchanged and cannot be resumed or settled after custody. This does not grant publication. Use a compatible runtime and controller before invoking the command; previous versions cannot read the new receipt and are not eligible rollback targets after it has been stored.
+
+### Proposed operator custody with an unresolved completion grant
+
+Use the existing operator custody command only when the Publisher's caught-up
+intake contains no save for the archive and the original ticket and POST are
+acknowledged. The same original file ID, exact archive SHA-256 and length must
+bind both acknowledged operations and the one completion intent. The completion
+must have a matching committed reserve or resume, a sent dispatch reply and
+no result. The archive must extend the current chain head. After pausing
+submissions, the owner sends an authenticated read-only `upload_status` with
+`archive_sha256`, `permit_id: null`, and the actor and epoch of the sent
+completion grant as `pause_owner_id` and `pause_epoch`. This custody route
+requires the grant issuer and epoch to remain unchanged through storage.
+Pause before renewing or taking over the lease, even if it has expired.
+Wait for `pause_acknowledged`. Pass its Slack parent timestamp as
+the final argument after the last control timestamp. Intake must scan
+through the parent timestamp before the service is stopped. A missing or
+mismatched acknowledgment is rejected as invalid input.
+
+The returned transport is `t4_host_archive`. It records the acknowledged POST
+and unresolved completion as separate facts. The completion intent remains
+unchanged, and neither resume nor generic settlement may turn it into a Slack
+success. A later authenticated Slack share with the same file and bytes is
+read through ordinary intake. The authenticated receipt query exposes it as
+`slack_completion` with the original Slack message, file, hash, and operation
+ID. This remains visible when the advisory reply is lost. It does not
+replace the custody receipt, amend the intent, or advance the chain. A
+shared Slack identity is the control principal rather than an independent
+per-executor credential. A racing share is reconciled on the same archive.
+Source settlements can use
+the stored archive and original result hashes. Archive custody supplies no
+publication permit.
+
+Before enabling use, release the compatible Publisher and controller together
+and verify the fresh ledger against the candidate in an isolated rehearsal.
+Once a completion-intent custody receipt exists, the controller must reject
+rollback to a runtime without support for this receipt type.

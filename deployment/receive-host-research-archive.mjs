@@ -1,6 +1,7 @@
 import {constants,readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {spawnSync} from 'node:child_process';
+import {isDeepStrictEqual} from 'node:util';
 import {lstat,open,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -8,7 +9,7 @@ import {digest} from '../scripts/archive.mjs';
 import {withHandoffLock} from '../scripts/handoff-lock.mjs';
 import {assertIntakeScope} from '../scripts/publisher-inbox.mjs';
 import {isRepositoryResearchPlan} from '../scripts/research-budget.mjs';
-import {ARCHIVE_LIMIT,assertResearchArchive,decodeResearchArchive,storeResearchArchive,verifiedHostProvenance,originalUncertainHostPost} from '../scripts/research-archive.mjs';
+import {ARCHIVE_LIMIT,assertResearchArchive,decodeResearchArchive,storeResearchArchive,verifiedHostProvenance,originalUncertainHostPost,pendingHostCompletion,hostCompletionProvenance} from '../scripts/research-archive.mjs';
 import {assertResearchControl} from '../scripts/research-control.mjs';
 import {storedRecoveryForOperation,recoveryForOperation} from '../scripts/research-archive-recovery.mjs';
 import {privateDirectory,privateFile,validateLiveConfig,PUBLISHER_LEDGER_LIMIT} from '../scripts/run-handoff.mjs';
@@ -17,10 +18,12 @@ const inbox='/var/lib/report-publisher/host-archive-inbox';
 const guard=readFileSync(new URL('./host-archive-guard.sql',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
 const hashPattern=/^[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const timestamp=/^\d{10}\.\d{6}$/;
 class ReceiptRefusal extends Error {}
 function check(ok,message){if(!ok)throw new ReceiptRefusal(message);}
 export function receiptFailure(error){
  if(error instanceof ReceiptRefusal&&error.message==='Original controls not yet scanned')return {status:'deferred',reason:'intake_before_owner_handoff'};
+ if(error instanceof ReceiptRefusal&&error.message==='Owner pause boundary not yet scanned')return {status:'deferred',reason:'intake_before_owner_pause'};
  if(error instanceof ReceiptRefusal&&error.message==='Queued research mutation')return {status:'deferred',reason:'queued_research_mutation'};
  if(error instanceof ReceiptRefusal)return {status:'rejected',reason:error.message.toLowerCase().replace(/[^a-z0-9]+/g,'_')};
  if(error.researchDeferred?.code==='archive_parent_unavailable')return {status:'deferred',reason:'archive_parent_unavailable'};
@@ -46,9 +49,29 @@ async function operatorBytes(hash){
  }finally{await file.close();}
 }
 
+// The paused owner sends an ordinary, read-only upload_status to the original
+// channel. Its authenticated parent timestamp is in Slack's time domain.
+function pauseAcknowledgment(db,request,hash,owner,epoch,pause){
+ if(!timestamp.test(pause??''))return false;
+ const row=db.prepare(`SELECT e.reply_ts,e.reply_text,c.command_id,c.hash,c.bytes,c.result
+   FROM research_control_events e JOIN research_control_commands c
+     ON c.command_id=e.command_id AND c.hash=e.hash AND c.bytes=e.bytes
+   WHERE e.source_ts=? AND e.phase='sent' AND c.request_id=?`).get(pause,request);
+ const prefix='!ai-research control-receipt ';
+ if(!row||!timestamp.test(row.reply_ts)||row.reply_ts<=pause||!row.reply_text?.startsWith(prefix)||digest(row.bytes)!==row.hash)return false;
+ try{
+  const command=JSON.parse(Buffer.from(row.bytes)), result=JSON.parse(row.result);
+  const {source_ts,...reply}=JSON.parse(row.reply_text.slice(prefix.length));
+  return command.action==='upload_status'&&command.request_id===request&&command.command_id===row.command_id&&
+   isDeepStrictEqual(command.args,{archive_sha256:hash,permit_id:null,pause_owner_id:owner,pause_epoch:epoch})&&
+   source_ts===pause&&isDeepStrictEqual(result,reply)&&result.command_id===row.command_id&&result.command_sha256===row.hash&&
+   result.request_id===request&&result.status==='pause_acknowledged'&&result.archive_sha256===hash&&
+   result.pause_owner_id===owner&&result.pause_epoch===epoch;
+ }catch{return false;}
+}
 // Operator custody confirms archive bytes. It does not acknowledge a Slack POST,
 // complete an upload, select a checkpoint, grant publication, or enqueue delivery.
-export function receiveHostArchive(db,{request,operation,file,hash,lastControl},bytes){
+export function receiveHostArchive(db,{request,operation,file,hash,lastControl,pauseThrough=null},bytes){
  check(/^morning-\d{8}-r1$/.test(request)&&uuid.test(operation)&&/^F[A-Z0-9]+$/.test(file)&&hashPattern.test(hash),'Invalid archive identity');
  check(bytes.length>0&&bytes.length<=ARCHIVE_LIMIT&&digest(bytes)===hash,'Archive bytes differ');
  let value;
@@ -65,9 +88,11 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
   const input=JSON.parse(ticket.input),result=JSON.parse(ticket.native_result);
   check(input.step==='ticket'&&input.permit_id===null&&input.file_id===null&&input.source_ts===null&&input.archive_sha256===hash&&input.sha256===hash&&input.bytes===bytes.length&&
         result?.file_id===file&&result.source_ts===null&&result.sha256===hash&&result.bytes===bytes.length,'Original ticket binding differs');
-  const post=originalUncertainHostPost(db,request,hash,file,bytes.length);
+  const completion=pendingHostCompletion(db,request,hash,file,bytes.length);
+  const post=completion?completion.post:originalUncertainHostPost(db,request,hash,file,bytes.length);
   check(post!==false&&(!post||!recoveryForOperation(db,request,post.operation_id)),'An original POST or completion requires reconciliation');
-  const localFile='t4-sha256:'+hash, prefix='t4-receipt:'+operation+':'+(post?post.operation_id+':':'');
+  const localFile='t4-sha256:'+hash, prefix='t4-receipt:'+operation+':'+(completion?
+   'complete:'+post.operation_id+':'+completion.complete.operation_id+':':post?post.operation_id+':':'');
   let prior=db.prepare('SELECT request_id,source_ts,file_id,bytes FROM research_archives WHERE hash=?').get(hash);
   const installed=db.prepare("SELECT sql FROM sqlite_master WHERE name='host_archive_native_guard'").get();
   const hasReceipt=db.prepare("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash LIMIT 1").get();
@@ -76,7 +101,16 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
    // The owner pauses submissions and identifies its last original mutation.
    // Its existing Slack timestamp can predate an outage.
    const scanned=db.prepare("SELECT 1 FROM publisher_intake_scan WHERE id=1 AND watermark>=? AND upper_bound IS NULL AND page_cursor IS NULL");
-   check(typeof lastControl==='string'&&/^\d{10}\.\d{6}$/.test(lastControl)&&scanned.get(lastControl),'Original controls not yet scanned');
+   check(timestamp.test(lastControl??'')&&scanned.get(lastControl),'Original controls not yet scanned');
+   if(completion){
+    const active=db.prepare('SELECT owner_id,epoch FROM research_control_runs WHERE request_id=?').get(request);
+    check(active.owner_id===completion.issuerOwner&&active.epoch===completion.issuerEpoch,
+     'Completion grant executor changed before host custody');
+    check(pauseThrough>lastControl&&pauseThrough>completion.replyTs&&
+     pauseAcknowledgment(db,request,hash,completion.issuerOwner,completion.issuerEpoch,pauseThrough),
+     'Authenticated owner pause acknowledgment required');
+    check(scanned.get(pauseThrough),'Owner pause boundary not yet scanned');
+   }
    const controls=db.prepare(`SELECT max(source_ts) AS latest, max(phase='pending') AS pending FROM research_control_events
      WHERE json_extract(CAST(bytes AS TEXT),'$.request_id')=?
      AND json_extract(CAST(bytes AS TEXT),'$.action') NOT IN ('status','status_part','upload_status','receipt','archive_recovery_status')`).get(request);
@@ -94,7 +128,7 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
     SELECT e.*,CASE WHEN json_extract(diagnostic,'$.code')='archive_parent_unavailable' THEN diagnostic
       ELSE json_extract(diagnostic,'$.verified_parent') END AS parent FROM research_archive_events e WHERE e.kind='save')
     SELECT 1 FROM research_control_ops o
-    WHERE o.request_id=? AND o.kind='native' AND o.operation_id IS NOT ? AND (o.operation_key GLOB 'archive:*:post' OR o.operation_key GLOB 'archive:*:complete')
+    WHERE o.request_id=? AND o.kind='native' AND o.operation_id IS NOT ? AND o.operation_id IS NOT ? AND (o.operation_key GLOB 'archive:*:post' OR o.operation_key GLOB 'archive:*:complete')
     AND NOT EXISTS (SELECT 1 FROM research_archives a WHERE a.request_id=o.request_id AND a.hash=json_extract(o.input,'$.archive_sha256'))
     AND NOT EXISTS (SELECT 1 FROM saves e JOIN research_control_ops c ON c.request_id=e.request_id
       AND c.kind='native' AND c.operation_key='archive:'||e.hash||':complete'
@@ -109,7 +143,7 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
          AND json_extract(e.parent,'$.source_ts')=e.source_ts AND json_extract(e.parent,'$.file_id')=e.file_id
          AND json_extract(e.parent,'$.request_id')=e.request_id AND json_extract(e.parent,'$.child_sha256')=e.hash
          AND json_type(e.parent,'$.expected_head') IS NOT NULL AND json_extract(e.parent,'$.expected_head') IS ?
-         AND json_extract(e.parent,'$.missing_parent_sha256')=?))) LIMIT 1`).get(request,post?.operation_id??null,value.previous_sha256,hash);
+         AND json_extract(e.parent,'$.missing_parent_sha256')=?))) LIMIT 1`).get(request,post?.operation_id??null,completion?.complete.operation_id??null,value.previous_sha256,hash);
    check(!competing,'Unresolved archive upload requires reconciliation');
    const waitingChildren=db.prepare(`SELECT DISTINCT hash FROM research_archive_events
     WHERE request_id=? AND kind='save' AND phase='pending'
@@ -118,13 +152,13 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
    check(run.permit===null,'Original publication already permitted');
    check(!db.prepare('SELECT 1 FROM research_archive_events WHERE request_id=? AND hash=? AND kind=?').get(request,hash,'save'),'An original Slack save requires reconciliation');
    const source=prefix+new Date().toISOString();
-   storeResearchArchive(db,{request_id:request,hash,file_id:localFile,source_ts:source},bytes);
+   storeResearchArchive(db,{request_id:request,hash,file_id:localFile,source_ts:source},bytes,{hostCompletionFile:completion?file:null});
    prior=db.prepare('SELECT request_id,source_ts,file_id,bytes FROM research_archives WHERE hash=?').get(hash);
   }
   check(prior?.request_id===request&&prior.file_id===localFile&&prior.source_ts.startsWith(prefix)&&Buffer.from(prior.bytes).equals(bytes),'Original archive provenance conflict');
   if(!installed)db.exec(guard);
   check(verifiedHostProvenance(db,prior,hash)?.host_receipt_id===prior.source_ts,'Original archive provenance conflict');
-  const receipt={transport:'t4_host_archive',request_id:request,original_ticket:operation,original_slack_file:file,sha256:hash,bytes:bytes.length,receipt_id:prior.source_ts,...(post?{original_post_operation_id:post.operation_id,original_post_outcome:'unknown'}:{})};
+  const receipt={transport:'t4_host_archive',request_id:request,original_ticket:operation,original_slack_file:file,sha256:hash,bytes:bytes.length,receipt_id:prior.source_ts,...(completion?hostCompletionProvenance(completion,file):post?{original_post_operation_id:post.operation_id,original_post_outcome:'unknown'}:{})};
   const pages=db.prepare('PRAGMA page_count').get().page_count;
   const pageSize=db.prepare('PRAGMA page_size').get().page_size;
   check(pages*pageSize<=PUBLISHER_LEDGER_LIMIT,'Publisher ledger size limit');
@@ -133,7 +167,7 @@ export function receiveHostArchive(db,{request,operation,file,hash,lastControl},
  }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
-export async function receiveStagedHostArchive(configFile,request,operation,file,hash,lastControl,directory){
+export async function receiveStagedHostArchive(configFile,request,operation,file,hash,lastControl,directory,pauseThrough=null){
  const loaded=JSON.parse(await privateFile(configFile,16384));
  check(loaded.state_dir===directory,'Publisher state directory differs');
  const config=validateLiveConfig(loaded);
@@ -142,7 +176,7 @@ export async function receiveStagedHostArchive(configFile,request,operation,file
  return withHostArchiveLedger(directory,db=>{
   assertIntakeScope(db,config);
   check(assertResearchArchive(db,config)&&assertResearchControl(db,config),'Original archive and research authorities required');
-  return receiveHostArchive(db,{request,operation,file,hash,lastControl},bytes);
+  return receiveHostArchive(db,{request,operation,file,hash,lastControl,pauseThrough},bytes);
  });
 }
 

@@ -12,7 +12,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
 import {canonicalRequestDate,reportDate,requireThat,decodeBundle} from './report-handoff.mjs';
-import {assertResearchArchive,decodeResearchArchive} from './research-archive.mjs';
+import {assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';
@@ -29,6 +29,7 @@ export const CANCELLATION_SETTLEMENT_VERSION=1;
 export const ARCHIVE_FOLLOWUP_VERSION=1;
 export const HOST_ARCHIVE_RECEIPT_VERSION=1;
 export const HOST_ARCHIVE_UNKNOWN_POST_VERSION=1;
+export const HOST_ARCHIVE_COMPLETION_INTENT_VERSION=1;
 
 const HASH=/^[a-f0-9]{64}$/,SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const keyName=/^[a-zA-Z0-9_.-]{1,80}$/,LEASE_MS=15*60000;
@@ -635,6 +636,19 @@ function apply(db,c,now,config,commandHash){
   need(exact(c.args,'recovery_id'),'archive_recovery_fields');return {status:'observed',recovery:readArchiveRecovery(db,c.request_id,c.args.recovery_id)};
  }
  if(c.action==='upload_status'){
+  if(exact(c.args,'archive_sha256,permit_id,pause_owner_id,pause_epoch')){
+   const {archive_sha256,permit_id,pause_owner_id,pause_epoch}=c.args;
+   need(string(archive_sha256,HASH)&&permit_id===null&&string(pause_owner_id,UUID)&&integer(pause_epoch,1,1000000),'archive_pause_fields');
+   const original=db.prepare("SELECT input FROM research_control_ops WHERE request_id=? AND kind='native' AND phase='intent' AND operation_key=?").get(c.request_id,'archive:'+archive_sha256+':complete');
+   need(original,'archive_pause_completion');
+   const {file_id,bytes}=JSON.parse(original.input);
+   const grant=pendingHostCompletion(db,c.request_id,archive_sha256,file_id,bytes);
+   need(grant&&grant.issuerOwner===pause_owner_id&&grant.issuerEpoch===pause_epoch,'archive_pause_owner');
+   // The shared Slack identity cannot attest on behalf of a prior executor.
+   // This custody route requires an unchanged owner and epoch until storage.
+   need(run?.owner_id===pause_owner_id&&run.epoch===pause_epoch,'archive_pause_takeover');
+   return {status:'pause_acknowledged',archive_sha256,pause_owner_id,pause_epoch};
+  }
   need((exact(c.args,'archive_sha256,permit_id')||exact(c.args,'archive_sha256,permit_id,part')&&c.args.permit_id&&isReportPart(c.args.part))&&string(c.args.archive_sha256,HASH)&&(c.args.permit_id===null||string(c.args.permit_id,UUID)),'upload_status_fields');
   if(!run)return {status:'not_found',run:null};
   const scope=c.args.permit_id?partScope('permit:'+c.args.permit_id,c.args.part):'archive:'+c.args.archive_sha256;
@@ -767,7 +781,7 @@ function apply(db,c,now,config,commandHash){
   need(op&&op.phase==='intent','resume_original_intent');
   need(!migratedPdf(db,c.request_id,op.operation_id),'edition_migration_pdf_already_fetched');
   need(!recoveryForOperation(db,c.request_id,op.operation_id),'archive_recovery_preserves_original_unknown');
-  if(op.kind==='native'&&op.operation_key.startsWith('archive:')&&op.operation_key.endsWith(':post')){
+  if(op.kind==='native'&&op.operation_key.startsWith('archive:')&&(/:(post|complete)$/.test(op.operation_key))){
    const hash=JSON.parse(op.input).archive_sha256;
    need(!db.prepare("SELECT 1 FROM research_archives WHERE request_id=? AND hash=? AND file_id='t4-sha256:'||hash").get(c.request_id,hash),'archive_already_received_on_host');
   }
@@ -792,7 +806,7 @@ function apply(db,c,now,config,commandHash){
   need(exact(c.args,'operation_id,outcome,elapsed_seconds,archive_sha256,file_sha256,native_result')&&string(c.args.operation_id,UUID)&&['acknowledged','unknown'].includes(c.args.outcome),'settle_fields');
   const op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(c.request_id,c.args.operation_id);need(op&&op.phase!=='acknowledged','operation_unsettled');
   need(!recoveryForOperation(db,c.request_id,op.operation_id),'archive_recovery_preserves_original_unknown');
-  if(op.kind==='native'&&op.operation_key.startsWith('archive:')&&op.operation_key.endsWith(':post')){
+  if(op.kind==='native'&&op.operation_key.startsWith('archive:')&&(/:(post|complete)$/.test(op.operation_key))){
    const hash=JSON.parse(op.input).archive_sha256;
    need(!db.prepare("SELECT 1 FROM research_archives WHERE request_id=? AND hash=? AND file_id='t4-sha256:'||hash").get(c.request_id,hash),'archive_already_received_on_host');
   }

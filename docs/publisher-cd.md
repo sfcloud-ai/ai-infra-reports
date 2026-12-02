@@ -47,6 +47,8 @@ root 所有的 `/etc/ai-report-publisher-cd.json` 明确指定 `base`、`control
 
 研究原件需要在 T4 恢复时，先从原票据回执核对文件 ID、SHA-256、长度及实际上传结果。将精确匹配的字节写入 `/var/lib/report-publisher/host-archive-inbox/<sha256>.json`。目录和文件均由 root 与 Publisher 主组持有，权限分别为 `0750` 和 `0440`。以 root 在现役控制程序目录执行 `python3 publisher_cd.py receive-host-archive <现役提交> <原请求> <原票据操作ID> <Slack文件ID> <sha256> <原单最后控制写入的Slack时间戳>`。成功回执包含 T4 收档时间及原文件身份。交付岗沿用该归档结算取证和提交 checkpoint。首次收档后，部署与回滚均核验目标运行时能识别这类回执。
 
+若原 POST 已确认、complete 已收到派发授权且结果仍未知，原 owner 暂停提交后发送认证 `upload_status` 只读命令，传入原归档哈希、空 permit，以及原 complete 授权对应的 `pause_owner_id` 和 `pause_epoch`。先收档，再续租或接管。授权执行者或 epoch 已变化时，此入口拒绝收档。等 `pause_acknowledged` 原生回执和 intake 扫描达到该 Slack 父消息时间戳，再按停机步骤执行收档。将父消息时间戳作为命令末尾的额外参数。省略或提供错误的父消息会被拒绝，只有有效边界未扫描才延后。
+
 ## 六篇首发规则的上线顺序
 
 先部署能识别首发拒绝回执的 Publisher 和配套控制程序。从 2026-11-19 报告日起，签发发布许可、接收报告包和更新网页都核验六篇完整专题，后续修订也保留六个入口。核对现役应用提交、控制程序摘要及两个健康周期，再在 relay 启用六篇规则。数据库已有明确拒绝记录时，部署和回滚都要求目标版本能识别该记录。
