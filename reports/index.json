@@ -2287,6 +2287,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-01/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-02",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-02",
+      "subtitle": "部分晨报｜覆盖缺口：硬件、架构、具身、引擎。硬件博客有续页，厂商文章缺失，具身论文403，引擎续页未查全。四类跨仓各读两页。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：DFlash 草稿 KV 环接入 FA3 与 NIXL",
+          "summary": "SGLang 让 FA3 使用请求私有的草稿 KV 环，并在预填充与解码之间传递环及窗口下界。目标模型 KV 仍保留全历史。",
+          "sha256": "68fcf810f1fc83761ac4e3e3d86836eab6e80e71647f0b8cb4615cd3e0e590dc",
+          "path": "reports/2026-12-02/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：GB300 的 Qwen FP8 MoE 配置对照",
+          "summary": "vLLM 为单 GB300 的 Qwen3-30B-A3B FP8 增加 Triton MoE 配置。作者分别测了解码输出吞吐和预填充总吞吐。",
+          "sha256": "b5ac30d5ef18eabf1399e8eba2a13a925d03138ea220b4a30944e46cca2a7ff0",
+          "path": "reports/2026-12-02/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：Amazon Ergo 的总权重、激活参数与首日适配",
+          "summary": "Amazon 公告与模型卡给出 Ergo 的 1.1T 总参数和 55B 激活参数。vLLM、SGLang 分别公布首日支持路径。",
+          "sha256": "1d58a95b04735a1283a572a63f5e857e4730cd6389271ca5be8e2ca382dd318a",
+          "path": "reports/2026-12-02/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：LeRobot 把离线奖励写入逐帧数据",
+          "summary": "一个通用评分流程将奖励信号写到独立 Parquet。训练和可视化可按需要选列，具身论文窗口仍未查全。",
+          "sha256": "fd1c0dde0cb9360598a180d64031d8578247636dc6ac30f6fd1d80f98b196859",
+          "path": "reports/2026-12-02/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：Qwen 30.5B 总参数与 3.3B 激活的部署口径",
+          "summary": "已读取 Qwen 权重目录及固定模型卡。GB300 的单模型性能来自硬件专题中的同一条调优事件。",
+          "sha256": "3f03ce9922622f82b39cd77fb36ee7f2f4a11d138c6003bdffed3494b53bae34",
+          "path": "reports/2026-12-02/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：vLLM 调优、SGLang 草稿环和 DeepInfer 实查范围",
+          "summary": "vLLM 和 SGLang 各介绍当期合入及 Ergo 适配。DeepInfer 记录 closed PR 与基础设施目录的实际核查范围。",
+          "sha256": "722b812e59f39ac212ea1e7e981d0de94e97359c4952cd6e24d422279b140119",
+          "path": "reports/2026-12-02/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-02/"
     }
   ],
   "entries": [
@@ -7665,6 +7718,92 @@
       "article_id": "inference-engines",
       "fingerprint": "3852ec70433c803b25f4c94ccbe528a53ed3acd406a611c52edb38dc3e36103b",
       "date": "2026-12-01",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-sglang-pr-48842",
+      "event_key": "sglang-pr-48842",
+      "title": "SGLang 将 DFlash 草稿 KV 环接入 FA3 和 NIXL",
+      "summary": "补丁复用按请求分配的草稿环，在 P/D 之间传递环、请求行及逻辑窗口下界。目标 KV 保持全历史。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/48842/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "bbaa720b730f98841813bb5c16be3b6c8c45e4a44bbd6f649570fad1762312a1",
+      "date": "2026-12-02",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-vllm-pr-69184",
+      "event_key": "vllm-pr-69184",
+      "title": "vLLM 增加 GB300 Qwen3 FP8 MoE 调优配置",
+      "summary": "单 GB300、TP1、32 并发的作者配置对照中，解码输出吞吐由 2,973 增至 4,019 tok/s，另一预填充场景的总吞吐由 54,840 增至 76,103 tok/s。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69184/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "bd616140f8e53b5f4fb009cda48d175082d71921b6fde25f4d2c008abd0bbabe",
+      "date": "2026-12-02",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-amazon-ergo-release-20261201",
+      "event_key": "amazon-ergo-release-20261201",
+      "title": "Amazon 公告 Ergo，1.1T 总参数、55B 激活",
+      "summary": "Amazon 公告与模型卡确认参数口径。vLLM 和 SGLang 各有首日适配文档，Bedrock 吞吐属于厂商服务条件。",
+      "source_urls": [
+        "https://www.aboutamazon.com/amazon-ergo"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "71f66e325874326654cde7f9799b439ea60ec9be3d4de19199a5439f77265f37",
+      "date": "2026-12-02",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-lerobot-pr-4554",
+      "event_key": "lerobot-pr-4554",
+      "title": "LeRobot 合入离线逐帧奖励评分接口",
+      "summary": "评分输出通过 episode 与 frame 索引回连原数据，独立 Parquet 可续跑、合并，并供 RA-BC 或可视化选择。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/4554/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "4c3deea2bbaa717aa69dd3f791708b9cdead7127301e0cf0c0ea6571809164cf",
+      "date": "2026-12-02",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-small-model-official-and-fixed-card-20261202",
+      "event_key": "small-model-official-and-fixed-card-20261202",
+      "title": "Qwen 固定 FP8 权重卡与目录状态",
+      "summary": "已读官方目录和固定 Qwen3-30B-A3B-Thinking-2507-FP8 卡片，保留 30.5B 总参数与 3.3B 激活参数两个口径。",
+      "source_urls": [
+        "https://huggingface.co/Qwen/Qwen3-30B-A3B-Thinking-2507-FP8/raw/60d80c83c53c3b611c642dbb8c942b3f90c5948a/README.md",
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=100&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "1c45da0d92be65366780d9ae8999bca2d17391803be8c11fc0c0ba120280db5a",
+      "date": "2026-12-02",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-02-deepinfer-closed-and-infra-index-20261202",
+      "event_key": "deepinfer-closed-and-infra-index-20261202",
+      "title": "DeepInfer closed PR 与官方基础设施目录状态",
+      "summary": "已读 closed PR 列表和官方历史基础设施目录，技术文章正文及引擎发布覆盖仍有缺口。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "156470d6d58424707266fdc85a011bf7271ba0756fb891c115a88031f81e4bbc",
+      "date": "2026-12-02",
       "revision": 1
     }
   ]
