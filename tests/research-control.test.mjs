@@ -2314,3 +2314,174 @@ test('editor recognizes research continuation through an authenticated successfu
   assert.equal(execute(f.s,command('reserve',{operations:[next]},run),clock).status,'committed');
  }finally{f.s.close();}
 });
+
+for(const mode of ['original','resumed','takeover'])test('T4 custody of an acknowledged POST validates the '+mode+' completion',async()=>{
+ const resumed=mode!=='original';
+ const {receiveHostArchive}=await import('../deployment/receive-host-research-archive.mjs');
+ const {readResearchArchive,queueResearchArchive,advanceResearchArchive,verifyStoredHostArchives}=await import('../scripts/research-archive.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'archive-custody-')),filePath=join(dir,'handoff.sqlite'),s=setup(filePath);
+ try{
+  let run=start(s,layeredPlan()),clock=now,owner=ownerA;
+  const sources=Array.from({length:8},(_,i)=>source('https://example.org/retained/'+i));
+  run=execute(s,command('reserve',{operations:sources},run)).run;
+  const head=archive(s,{'original-parent.txt':Buffer.from('parent')});
+  const elapsed=[1.25,0.5,0.7,1.1,1.35,0.6,0.2,0.4];
+  const results=sources.map((op,i)=>Buffer.from(JSON.stringify({request_id:id,operation_id:op.operation_id,input_sha256:op.input_sha256,url:op.input.url,
+   status:i>=6?'failed':'ok',elapsed_seconds:elapsed[i]})));
+  const packet=parent=>Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),request_id:id,report_date:DAY,
+   previous_sha256:parent,files:[...results,Buffer.alloc(1430000,0x61)].map((data,i)=>({path:'retained/'+i+'.json',sha256:digest(data),content_base64:data.toString('base64')}))}));
+  const file='FORIGINAL';
+  const bind=(bytes,sourceTs)=>{
+   const hash=digest(bytes), seen={file_id:file,source_ts:null,sha256:hash,bytes:bytes.length};
+   const native={};let reserve,grant;
+   for(const step of ['ticket','post','complete']){
+    const input={archive_sha256:hash,permit_id:null,step,file_id:step==='ticket'?null:file,source_ts:null,bytes:bytes.length,sha256:hash};
+    native[step]={operation_id:randomUUID(),kind:'native',key:'archive:'+hash+':'+step,input_sha256:digest(Buffer.from(JSON.stringify(input))),input,max_seconds:0};
+    reserve=command('reserve',{operations:[native[step]]},run);
+    grant=execute(s,reserve);
+    assert.equal(grant.dispatch_granted,true,JSON.stringify(grant));run=grant.run;
+    if(step!=='complete'){
+     const settled=execute(s,command('settle',{operation_id:native[step].operation_id,outcome:'acknowledged',elapsed_seconds:null,archive_sha256:null,file_sha256:null,native_result:seen},run));
+     assert.equal(settled.status,'committed',JSON.stringify(settled));run=settled.run;
+    }
+   }
+   const wire=Buffer.from(JSON.stringify(reserve));
+   s.db.prepare("INSERT INTO research_control_events(source_ts,command_id,hash,bytes,phase,reply_text,reply_ts) VALUES(?,?,?,?,'ready',?,?)")
+    .run(sourceTs,reserve.command_id,digest(wire),wire,'!ai-research control-receipt '+JSON.stringify({source_ts:sourceTs,...grant}),'1793491208.000002');
+   return {args:{request:id,operation:native.ticket.operation_id,file,hash,lastControl:sourceTs,pauseThrough:'1793491208.000003'},native,commandId:reserve.command_id};
+  };
+  const last='1793491208.000001',bytes=packet(head),bound=bind(bytes,last);
+  const {args,native}=bound;
+  let commandId=bound.commandId;
+  assert.ok(bytes.length>1900000);
+  new PublisherInbox(s,config);
+  s.db.prepare("UPDATE publisher_intake_scan SET watermark=?,upper_bound=NULL,page_cursor=NULL WHERE id=1").run(last);
+  const priorRows=()=>s.db.prepare("SELECT * FROM research_control_ops WHERE kind='native' ORDER BY rowid").all();
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/POST or completion requires reconciliation/);
+  const sent=s.db.prepare("UPDATE research_control_events SET phase='sent' WHERE command_id=?");
+  sent.run(commandId);
+  if(resumed){
+   const stale=s.db.prepare('SELECT reply_text FROM research_control_events WHERE command_id=?').get(commandId).reply_text;
+   const reply=JSON.parse(stale.slice('!ai-research control-receipt '.length));
+   s.db.prepare('UPDATE research_control_events SET reply_text=? WHERE command_id=?')
+    .run('!ai-research control-receipt '+JSON.stringify({...reply,dispatch_granted:false,grant_expired:true}),commandId);
+   clock=now+16*60000;
+   owner=ownerB;
+   run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run,owner),clock).run;
+   const cmd=command('resume',{operation_id:native.complete.operation_id},run,owner);
+   const wire=Buffer.from(JSON.stringify(cmd).replace('"epoch":2,','"epoch":2.0,'));
+   assert.ok(wire.includes(Buffer.from('"epoch":2.0,')));
+   const grant=executeResearchControl(s.db,config,wire,clock);
+   assert.equal(grant.dispatch_granted,true,JSON.stringify(grant));
+   commandId=cmd.command_id;run=grant.run;args.lastControl='1793491208.000002';
+   s.db.prepare("INSERT INTO research_control_events(source_ts,command_id,hash,bytes,phase,reply_text,reply_ts) VALUES(?,?,?,?,'sent',?,?)")
+    .run(args.lastControl,commandId,digest(wire),wire,'!ai-research control-receipt '+JSON.stringify({source_ts:args.lastControl,...grant}),'1793491208.000003');
+   args.pauseThrough='1793491208.000005';
+  }
+  s.db.prepare("UPDATE publisher_intake_scan SET watermark=? WHERE id=1").run(args.lastControl);
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/Authenticated owner pause acknowledgment required/);
+  const uploadRead=args=>({...command('upload_status',args),owner_id:null});
+  const statusArgs={archive_sha256:args.hash,permit_id:null};
+  const issuer=owner,grantEpoch=run.epoch;
+  const plain=uploadRead(statusArgs), wrong=uploadRead({...statusArgs,pause_owner_id:resumed?ownerA:ownerB,pause_epoch:run.epoch});
+  assert.equal(execute(s,wrong,clock).code,'archive_pause_owner');
+  const pause=uploadRead({...statusArgs,pause_owner_id:issuer,pause_epoch:grantEpoch});
+  function queueRead(cmd,expected){
+   const reply=execute(s,cmd,clock);
+   assert.equal(reply.status,expected,JSON.stringify(reply));
+   const wire=Buffer.from(JSON.stringify(cmd));
+   s.db.prepare("INSERT INTO research_control_events(source_ts,command_id,hash,bytes,phase,reply_text,reply_ts) VALUES(?,?,?,?,'sent',?,?)")
+    .run(args.pauseThrough,cmd.command_id,digest(wire),wire,'!ai-research control-receipt '+JSON.stringify({source_ts:args.pauseThrough,...reply}),'1793491208.000010');
+  }
+  queueRead(plain,'observed');
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/Authenticated owner pause acknowledgment required/);
+  s.db.prepare('DELETE FROM research_control_events WHERE source_ts=?').run(args.pauseThrough);
+  queueRead(pause,'pause_acknowledged');
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/Owner pause boundary not yet scanned/);
+  s.db.prepare('UPDATE publisher_intake_scan SET watermark=? WHERE id=1').run(args.pauseThrough);
+  if(mode==='takeover'){
+   clock+=16*60000;
+   run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run,ownerA),clock).run;
+   assert.equal(run.owner_id,ownerA);
+   const staleIssuer=uploadRead({...statusArgs,pause_owner_id:issuer,pause_epoch:grantEpoch});
+   assert.equal(execute(s,staleIssuer,clock).code,'archive_pause_takeover');
+   assert.throws(()=>receiveHostArchive(s.db,args,bytes),/Completion grant executor changed before host custody/);
+   assert.equal(s.db.prepare('SELECT count(*) n FROM research_archives WHERE hash=?').get(args.hash).n,0);
+   return;
+  }
+  const grant=s.db.prepare('SELECT reply_ts FROM research_control_events WHERE command_id=?').get(commandId);
+  s.db.prepare('UPDATE research_control_events SET reply_ts=NULL WHERE command_id=?').run(commandId);
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/POST or completion requires reconciliation/);
+  s.db.prepare('UPDATE research_control_events SET reply_ts=? WHERE command_id=?').run(grant.reply_ts,commandId);
+  const ticket=s.db.prepare('SELECT native_result FROM research_control_ops WHERE operation_id=?').get(native.ticket.operation_id).native_result;
+  const changeTicket=s.db.prepare('UPDATE research_control_ops SET native_result=? WHERE operation_id=?');
+  changeTicket.run(JSON.stringify({...JSON.parse(ticket),extra:true}),native.ticket.operation_id);
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),/Original archive provenance conflict/);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_archives WHERE hash=?').get(args.hash).n,0);
+  changeTicket.run(ticket,native.ticket.operation_id);
+  const before=priorRows(),row=s.db.prepare('SELECT revision,permit FROM research_control_runs WHERE request_id=?');
+  const priorRun=row.get(id);
+  assert.throws(()=>receiveHostArchive(s.db,{...args,hash:'f'.repeat(64)},bytes),/bytes differ/);
+  assert.throws(()=>receiveHostArchive(s.db,{...args,file:'FWRONG'},bytes),/ticket binding differs/);
+  const other=archive(s,{'other.txt':Buffer.from('competing successor in fixture')});
+  assert.throws(()=>receiveHostArchive(s.db,args,bytes),e=>e.researchRejection?.code==='archive_predecessor_conflict');
+  s.db.prepare('DELETE FROM research_archives WHERE hash=?').run(other);
+  s.db.prepare('UPDATE research_archive_heads SET hash=? WHERE report_date=?').run(head,DAY);
+  const receipt=receiveHostArchive(s.db,args,bytes);
+  assert.deepEqual(receiveHostArchive(s.db,args,bytes),receipt);
+  assert.equal(receipt.original_post_outcome,'acknowledged');
+  assert.equal(receipt.original_completion_outcome,'unconfirmed');
+  assert.equal(receipt.original_completion_operation_id,native.complete.operation_id);
+  assert.equal(receipt.original_slack_file,file);
+  assert.deepEqual(priorRows(),before);assert.deepEqual(row.get(id),priorRun);
+  verifyStoredHostArchives(s.db);
+  const read=readResearchArchive(s.db,id,{query_id:randomUUID(),action:'receipt',offset:0,hash:args.hash});
+  assert.equal(read.status,'stored');assert.equal(read.stored.transport,'t4_host_archive');
+  assert.equal(read.stored.file_id,undefined);assert.equal(read.stored.host_receipt_id,receipt.receipt_id);
+  assert.equal(read.slack_completion,undefined);
+  assert.equal(execute(s,command('resume',{operation_id:native.complete.operation_id},run,owner),clock).code,'archive_already_received_on_host');
+  assert.equal(execute(s,command('settle',{operation_id:native.complete.operation_id,outcome:'acknowledged',elapsed_seconds:null,
+   archive_sha256:null,file_sha256:null,native_result:{file_id:file,source_ts:'1793491209.000001',sha256:args.hash,bytes:bytes.length}},run,owner),clock).code,'archive_already_received_on_host');
+  for(const [i,op] of sources.entries()){
+   const settled=execute(s,command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:elapsed[i],
+    archive_sha256:args.hash,file_sha256:digest(results[i]),native_result:null},run,owner),clock);
+   assert.equal(settled.status,'committed',JSON.stringify(settled));run=settled.run;
+  }
+  const accounting=execute(s,command('status',{offset:0}),clock).effective_budget.accounting;
+  assert.equal(accounting.successful_attempts.source,6);assert.equal(accounting.failed_attempts.source,2);assert.equal(accounting.unknown_attempts.source,0);
+  const lateTs='1793491209.000001',late={request_id:id,kind:'save',hash:args.hash,file_id:file,source_ts:lateTs};
+  assert.throws(()=>storeResearchArchive(s.db,{...late,file_id:'FWRONG'},bytes),e=>e.researchRejection?.code==='archive_original_upload');
+  assert.throws(()=>storeResearchArchive(s.db,late,packet(head)),e=>e.researchRejection?.code==='archive_envelope_mismatch');
+  const lateMessage=message('!ai-research save '+id+' '+args.hash,lateTs,file);
+  const replies=[],mock={exactPublish:async()=>lateMessage,download:async()=>bytes,
+   controlReceipt:async(ts,text)=>{
+    replies.push({ts,value:JSON.parse(text.slice('!ai-research receipt '.length))});
+    if(resumed)throw Object.assign(Error('synthetic lost advisory'),{code:'ETIMEDOUT'});
+    return '1793491211.000001';
+   }};
+  const settledRun=row.get(id);
+  queueResearchArchive(s.db,late);
+  await advanceResearchArchive(s,config,mock,now);
+  queueResearchArchive(s.db,late);
+  await advanceResearchArchive(s,config,mock,now);
+  assert.equal(replies.length,1);assert.equal(replies[0].value.already_stored,true);
+  assert.equal(s.db.prepare('SELECT phase FROM research_archive_events WHERE source_ts=?').get(lateTs).phase,resumed?'unknown':'sent');
+  assert.equal(replies[0].value.transport,'t4_host_archive');
+  assert.equal(replies[0].value.original_completion_outcome,'unconfirmed');
+  const observed={source_ts:lateTs,file_id:file,archive_sha256:args.hash,operation_id:native.complete.operation_id,outcome:'observed'};
+  assert.deepEqual(replies[0].value.slack_completion,observed);
+  const reconciled=readResearchArchive(s.db,id,{query_id:randomUUID(),action:'receipt',offset:0,hash:args.hash});
+  assert.deepEqual(reconciled.slack_completion,observed);
+  assert.deepEqual(reconciled.stored,read.stored);
+  assert.deepEqual(priorRows(),before);assert.deepEqual(row.get(id),settledRun);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_archives WHERE hash=?').get(args.hash).n,1);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM jobs').get().n,0);
+  s.db.exec('PRAGMA journal_mode=DELETE');
+  const sealed=digest(await readFile(filePath));
+  const checked=spawnSync(process.platform==='win32'?'python':'python3',['-B','-c',
+   'from deployment import publisher_cd as c; from pathlib import Path; import sys; c.snapshot(Path(sys.argv[1]),fingerprint=False)',filePath],
+   {encoding:'utf8',timeout:15000});
+  assert.equal(checked.status,0,checked.stderr);
+  assert.equal(digest(await readFile(filePath)),sealed);
+ }finally{s.close();await rm(dir,{recursive:true,force:true});}
+});

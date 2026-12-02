@@ -4,6 +4,7 @@ import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget} from './
 // ownership, publication permission, or budget; those require separate policy.
 import {digest} from './archive.mjs';
 import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
 import {acceptDataCommand,acceptReadCommand,canonicalRequestDate,reportDate,requireThat} from './report-handoff.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {assertSubmission} from './slack-submission.mjs';
@@ -97,12 +98,26 @@ export function queueResearchArchive(db,event){
  if(db.prepare('SELECT count(*) n FROM research_archive_events').get().n>=100000)return {source_ts:event.source_ts,stage:'research_command',code:'research_command_capacity',outcome:'not_started',retryable:false};
  db.prepare('INSERT INTO research_archive_events(source_ts,kind,request_id,hash,file_id,query) VALUES(?,?,?,?,?,?)').run(...Object.values(value));
 }
-export function storeResearchArchive(db,event,bytes){
+export function storeResearchArchive(db,event,bytes,{hostCompletionFile=null}={}){
  let decoded;try{decoded=decodeResearchArchive(bytes);}catch{rejectArchive('invalid_archive');}
  const {value,files,hash}=decoded;
  if(hash!==event.hash||value.request_id!==event.request_id)rejectArchive('archive_envelope_mismatch');
- const prior=db.prepare('SELECT hash FROM research_archives WHERE command_id=? OR hash=?').all(value.command_id,hash);
- if(prior.length){if(prior.length!==1||prior[0].hash!==hash)rejectArchive('archive_command_id_conflict');return {hash,command_id:value.command_id,already_stored:true};}
+ const prior=db.prepare('SELECT hash,file_id,source_ts FROM research_archives WHERE command_id=? OR hash=?').all(value.command_id,hash);
+ if(prior.length){
+  if(prior.length!==1||prior[0].hash!==hash)rejectArchive('archive_command_id_conflict');
+  const existing=prior[0];
+  if(existing.source_ts.startsWith('t4-receipt:')&&existing.source_ts.includes(':complete:')){
+   const proof=verifiedHostProvenance(db,existing,hash);
+   if(!proof?.original_completion_operation_id)rejectArchive('invalid_stored_host_archive');
+   if(event.file_id!==proof.original_slack_file||!TS.test(event.source_ts))rejectArchive('archive_original_upload');
+   // The worker verified the authenticated Slack share and the exact bytes
+   // before calling storage. Preserve that event separately from host custody.
+   const slack_completion={source_ts:event.source_ts,file_id:event.file_id,archive_sha256:hash,
+    operation_id:proof.original_completion_operation_id,outcome:'observed'};
+   return {hash,command_id:value.command_id,already_stored:true,...proof,slack_completion};
+  }
+  return {hash,command_id:value.command_id,already_stored:true};
+ }
  // Repository inputs are recoverable references, never new private checkpoint
  // files. Retain historical archives unchanged, including replay receipts.
  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='research_control_runs'").get()){
@@ -112,9 +127,15 @@ export function storeResearchArchive(db,event,bytes){
    try{assertResearchOutputFiles(plan,files);}catch{rejectArchive('repository_inputs_must_be_references');}
   }
  }
- let originalUpload;
- try{originalUpload=originalResearchArchiveUpload(db,event,bytes.length);}
- catch(e){if(e.researchPublicationRejection)rejectArchive(e.researchPublicationRejection);throw e;}
+ let originalUpload=null;
+ if(hostCompletionFile!==null){
+  const proof=pendingHostCompletion(db,event.request_id,hash,hostCompletionFile,bytes.length);
+  if(!proof||event.file_id!=='t4-sha256:'+hash||!event.source_ts.includes(':complete:'+proof.post.operation_id+':'+proof.complete.operation_id+':'))
+   rejectArchive('archive_original_upload');
+ }else{
+  try{originalUpload=originalResearchArchiveUpload(db,event,bytes.length);}
+  catch(e){if(e.researchPublicationRejection)rejectArchive(e.researchPublicationRejection);throw e;}
+ }
  const head=db.prepare('SELECT hash FROM research_archive_heads WHERE report_date=?').get(value.report_date);
  if((head?.hash??null)!==value.previous_sha256){
   const parent=value.previous_sha256?db.prepare('SELECT request_id FROM research_archives WHERE hash=?').get(value.previous_sha256):null;
@@ -151,6 +172,55 @@ export function originalUncertainHostPost(db,request,hash,file,byteLength){
   value.permit_id===null&&value.source_ts===null&&value.archive_sha256===hash&&value.sha256===hash&&
   value.file_id===file&&value.bytes===byteLength?post:false;
 }
+// This lane keeps the acknowledged POST and the unresolved complete intent intact.
+export function pendingHostCompletion(db,request,hash,file,byteLength){
+ const key='archive:'+hash+':';
+ const ops=db.prepare("SELECT * FROM research_control_ops WHERE request_id=? AND kind='native' AND operation_key IN (?,?)").all(request,key+'post',key+'complete');
+ const post=ops.find(op=>op.operation_key===key+'post');
+ const complete=ops.find(op=>op.operation_key===key+'complete');
+ if(ops.length!==2||!post||!complete||post.phase!=='acknowledged'||complete.phase!=='intent'||complete.native_result!==null)return null;
+ try{
+  const valid=(op,step)=>{
+   const v=JSON.parse(op.input);
+   return UUID.test(op.operation_id)&&digest(op.input)===op.input_hash&&
+    keys(v,'archive_sha256,permit_id,step,file_id,source_ts,bytes,sha256')&&
+    v.step===step&&v.archive_sha256===hash&&v.sha256===hash&&v.permit_id===null&&
+    v.file_id===file&&v.source_ts===null&&v.bytes===byteLength;
+  };
+  const result=JSON.parse(post.native_result);
+  if(!valid(post,'post')||!valid(complete,'complete')||!keys(result,'file_id,source_ts,sha256,bytes')||
+     result.file_id!==file||result.source_ts!==null||result.sha256!==hash||result.bytes!==byteLength)return null;
+  const prefix='!ai-research control-receipt ';
+  const grants=db.prepare(`SELECT e.source_ts,e.reply_ts,e.reply_text,c.command_id,c.hash,c.bytes,c.result
+    FROM research_control_events e JOIN research_control_commands c
+      ON c.command_id=e.command_id AND c.hash=e.hash AND c.bytes=e.bytes
+    WHERE c.request_id=? AND e.phase='sent' AND json_extract(CAST(c.bytes AS TEXT),'$.action') IN ('reserve','resume')
+       AND c.result LIKE ?`).iterate(request,'%'+complete.operation_id+'%');
+  for(const row of grants){
+   if(!TS.test(row.source_ts)||!TS.test(row.reply_ts)||row.reply_ts<=row.source_ts||!row.reply_text?.startsWith(prefix))continue;
+   const cmd=JSON.parse(Buffer.from(row.bytes)),saved=JSON.parse(row.result);
+   const {source_ts,...reply}=JSON.parse(row.reply_text.slice(prefix.length));
+   const reserve=cmd.action==='reserve'&&cmd.owner_id===complete.owner_id&&cmd.epoch===complete.epoch&&
+    cmd.args.operations?.some(op=>keys(op,'operation_id,kind,key,input_sha256,input,max_seconds')&&
+      op.operation_id===complete.operation_id&&op.kind==='native'&&op.key===key+'complete'&&
+      op.input_sha256===complete.input_hash&&op.max_seconds===0&&isDeepStrictEqual(op.input,JSON.parse(complete.input)));
+   const resume=cmd.action==='resume'&&cmd.epoch>=complete.epoch&&keys(cmd.args,'operation_id')&&
+    cmd.args.operation_id===complete.operation_id;
+   if((!reserve&&!resume)||source_ts!==row.source_ts||digest(row.bytes)!==row.hash||!isDeepStrictEqual(saved,reply)||
+      cmd.command_id!==row.command_id||cmd.request_id!==request||!UUID.test(cmd.owner_id)||!Number.isInteger(cmd.epoch)||
+      saved.command_id!==row.command_id||saved.command_sha256!==row.hash||saved.request_id!==request||
+      saved.status!=='committed'||saved.dispatch_granted!==true||saved.replayed||saved.grant_expired||
+      saved.run?.request_id!==request||saved.run?.owner_id!==cmd.owner_id||saved.run?.epoch!==cmd.epoch||
+      !saved.operations?.some(op=>keys(op,'operation_id,kind,key,input_sha256')&&op.operation_id===complete.operation_id&&op.kind==='native'&&op.key===key+'complete'&&op.input_sha256===complete.input_hash))continue;
+   return {post,complete,replyTs:row.reply_ts,issuerOwner:cmd.owner_id,issuerEpoch:cmd.epoch};
+  }
+ }catch{return null;}
+ return null;
+}
+export function hostCompletionProvenance({post,complete},file){
+ return {original_slack_file:file,original_post_operation_id:post.operation_id,original_post_outcome:'acknowledged',
+  original_completion_operation_id:complete.operation_id,original_completion_outcome:'unconfirmed'};
+}
 function hostProvenance(row,hash){
  if(!row||!row.file_id?.startsWith('t4-sha256:')&&!row.source_ts?.startsWith('t4-receipt:'))return null;
  if(row.file_id!=='t4-sha256:'+hash||!row.source_ts?.startsWith('t4-receipt:')||row.source_ts==='t4-receipt:')return {status:'rejected',code:'invalid_host_archive_provenance'};
@@ -184,12 +254,16 @@ export function verifiedHostProvenance(db,metadata,hash){
  if(input?.step!=='ticket'||input.sha256!==hash||input.archive_sha256!==hash||input.bytes!==row.bytes.length||
     input.permit_id!==null||input.file_id!==null||input.source_ts!==null||result?.sha256!==hash||result.bytes!==row.bytes.length||
     result.source_ts!==null||typeof result.file_id!=='string'||!/^F[A-Z0-9]+$/.test(result.file_id))return invalid;
- const post=originalUncertainHostPost(db,row.request_id,hash,result.file_id,row.bytes.length);
- if(post===false)return invalid;
- const prefix='t4-receipt:'+ticket.operation_id+':'+(post?post.operation_id+':':'');
+ const completion=row.source_ts.includes(':complete:')?pendingHostCompletion(db,row.request_id,hash,result.file_id,row.bytes.length):null;
+ const post=completion?null:originalUncertainHostPost(db,row.request_id,hash,result.file_id,row.bytes.length);
+ if(post===false||completion&&(!keys(input,'archive_sha256,permit_id,step,file_id,source_ts,bytes,sha256')||
+     !keys(result,'file_id,source_ts,sha256,bytes')))return invalid;
+ const prefix='t4-receipt:'+ticket.operation_id+':'+(completion?
+  'complete:'+completion.post.operation_id+':'+completion.complete.operation_id+':':post?post.operation_id+':':'');
  const timestamp=row.source_ts.slice(prefix.length),millis=Date.parse(timestamp);
  if(!row.source_ts.startsWith(prefix)||!Number.isFinite(millis)||new Date(millis).toISOString()!==timestamp)return invalid;
  if(post)Object.assign(provenance,{original_post_operation_id:post.operation_id,original_post_outcome:'unknown'});
+ if(completion)Object.assign(provenance,hostCompletionProvenance(completion,result.file_id));
  const {value,files}=archive;
  const validManifest=Array.isArray(manifest)&&manifest.length===files.length&&manifest.every((entry,i)=>
   keys(entry,'path,sha256,bytes')&&entry.path===files[i].path&&entry.sha256===files[i].sha256&&entry.bytes===files[i].bytes);
@@ -199,6 +273,22 @@ export function verifiedHostProvenance(db,metadata,hash){
 export function verifyStoredHostArchives(db){
  const rows=db.prepare("SELECT hash,file_id,source_ts FROM research_archives WHERE file_id GLOB 't4-sha256:*' OR source_ts GLOB 't4-receipt:*'");
  for(const row of rows.iterate())requireThat(verifiedHostProvenance(db,row,row.hash)?.transport==='t4_host_archive','invalid_stored_host_archive');
+}
+function storedSlackCompletion(db,request,hash,host){
+ const prefix='!ai-research receipt ';
+ const candidates=db.prepare(`SELECT source_ts,reply_text FROM research_archive_events
+  WHERE request_id=? AND hash=? AND file_id=? AND kind='save'
+  AND phase IN ('ready','sending','unknown','sent') AND coalesce(json_extract(diagnostic,'$.outcome'),'')<>'rejected'
+  AND reply_text LIKE ? ORDER BY source_ts`).iterate(request,hash,host.original_slack_file,prefix+'%');
+ for(const event of candidates){
+  const receipt=JSON.parse(event.reply_text.slice(prefix.length));
+  const canonical={source_ts:event.source_ts,file_id:host.original_slack_file,archive_sha256:hash,
+   operation_id:host.original_completion_operation_id,outcome:'observed'};
+  if(receipt.request_id===request&&receipt.source_ts===event.source_ts&&receipt.status==='stored'&&
+     receipt.transport==='t4_host_archive'&&receipt.host_receipt_id===host.host_receipt_id&&
+     TS.test(event.source_ts)&&isDeepStrictEqual(receipt.slack_completion,canonical))return canonical;
+ }
+ return null;
 }
 export function readResearchArchive(db,id,q){
  requireThat(keys(q,'query_id,action,hash,offset')&&UUID.test(q.query_id)&&['head','manifest','file','receipt'].includes(q.action)&&Number.isSafeInteger(q.offset)&&q.offset>=0,'Exact research query required');
@@ -211,7 +301,9 @@ export function readResearchArchive(db,id,q){
   if(host?.status==='rejected')return {...common,archive_sha256:q.hash,...host};
   const stored=host?{command_id:row.command_id,...host}:row;
   const events=db.prepare("SELECT source_ts,phase,diagnostic FROM research_archive_events WHERE kind='save' AND request_id=? AND hash=? ORDER BY source_ts DESC LIMIT 8").all(id,q.hash).map(r=>({...r,diagnostic:r.diagnostic?JSON.parse(r.diagnostic):null}));
-  return {...common,archive_sha256:q.hash,status:stored?'stored':events.length?events.every(r=>r.diagnostic?.outcome==='rejected')?'rejected':'pending':'not_found',stored:stored??null,events,...(db.prepare("SELECT 1 FROM sqlite_master WHERE name='research_control_commands'").get()?{recovery:archiveRecoveryEvidence(db,id,q.hash)}:{})};
+  const completion=host?.original_completion_operation_id?storedSlackCompletion(db,id,q.hash,host):null;
+  return {...common,archive_sha256:q.hash,status:stored?'stored':events.length?events.every(r=>r.diagnostic?.outcome==='rejected')?'rejected':'pending':'not_found',stored:stored??null,
+   ...(completion?{slack_completion:completion}:{}),events,...(db.prepare("SELECT 1 FROM sqlite_master WHERE name='research_control_commands'").get()?{recovery:archiveRecoveryEvidence(db,id,q.hash)}:{})};
  }
  const hash=q.hash==='head'?head:q.hash;
  const row=hash?db.prepare('SELECT command_id,previous_hash,manifest,source_ts,file_id FROM research_archives WHERE request_id=? AND hash=?').get(id,hash):null;

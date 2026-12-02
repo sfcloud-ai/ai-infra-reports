@@ -1,3 +1,4 @@
+import uuid
 """公开来源、账本防重和排空回滚边界的无副作用回归。"""
 
 import hashlib
@@ -1393,6 +1394,61 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
     setUp = LedgerTests.setUp
     install = ResearchRecoveryCdTests.install
     config = ResearchRecoveryCdTests.config
+    def test_completion_intent_receipt_requires_exact_original_upload_and_sent_grant(self):
+        self.install()
+        request = 'morning-20261124-r1'
+        ids = [str(uuid.UUID(int=i, version=4)) for i in range(1, 5)]
+        command, ticket, post, complete = ids
+        owner = str(uuid.UUID(int=5, version=4))
+        doc = b'original'
+        file_hash = hashlib.sha256(doc).hexdigest()
+        manifest = json.dumps([dict(path='audit/sample.json', sha256=file_hash, bytes=len(doc))])
+        payload = json.dumps(dict(schema_version='research_archive_v1',command_id=command,request_id=request,
+            report_date='2026-11-24',previous_sha256=None,files=[dict(path='audit/sample.json',
+            sha256=file_hash,content_base64=base64.b64encode(doc).decode())])).encode()
+        archive_hash = hashlib.sha256(payload).hexdigest()
+        key = 'archive:' + archive_hash + ':'
+        source = f't4-receipt:{ticket}:complete:{post}:{complete}:2026-11-24T00:00:00.000Z'
+        original = dict(file_id='FSOURCE',source_ts=None,sha256=archive_hash,bytes=len(payload))
+        with connection(self.database) as database:
+            database.execute('INSERT INTO research_archives VALUES(?,?,?,?,?,?,?,?,?)',
+                (command,'2026-11-24',request,archive_hash,None,manifest,payload,source,'t4-sha256:' + archive_hash))
+            database.execute("INSERT INTO research_archive_heads VALUES('2026-11-24',?)", (archive_hash,))
+            for step, operation in [('ticket',ticket),('post',post),('complete',complete)]:
+                args = json.dumps(dict(archive_sha256=archive_hash,permit_id=None,step=step,
+                    file_id=None if step == 'ticket' else original['file_id'],source_ts=None,bytes=len(payload),sha256=archive_hash))
+                input_hash = hashlib.sha256(args.encode()).hexdigest()
+                database.execute("INSERT INTO research_control_ops VALUES(?,?,'native',?,?,?,?,1,0,?,NULL,NULL,NULL,?)",
+                    (operation,request,key+step,input_hash,args,owner,'intent' if step == 'complete' else 'acknowledged',
+                     None if step == 'complete' else json.dumps(original)))
+            op = dict(operation_id=complete,kind='native',key=key+'complete',input_sha256=input_hash)
+            wire = json.dumps(dict(action='reserve',request_id=request,command_id=command,owner_id=owner,epoch=1,
+                args=dict(operations=[dict(op,input=json.loads(args),max_seconds=0)]))).encode()
+            wire_hash = hashlib.sha256(wire).hexdigest()
+            saved = dict(request_id=request,command_id=command,command_sha256=wire_hash,status='committed',dispatch_granted=True,
+                run=dict(request_id=request,owner_id=owner,epoch=1),operations=[op])
+            sent = '1795000100.000001'
+            reply = '!ai-research control-receipt ' + json.dumps(dict(saved,source_ts=sent))
+            database.execute("INSERT INTO research_control_commands VALUES(?,?,?,?,?)",(command,request,wire_hash,wire,json.dumps(saved)))
+            database.execute("INSERT INTO research_control_events(source_ts,command_id,hash,bytes,phase,reply_text,reply_ts) VALUES(?,?,?,?,'sent',?,?)",
+                (sent,command,wire_hash,wire,reply,'1795000100.000002'))
+            database.execute(cd.HOST_ARCHIVE_GUARD)
+        expected = cd.snapshot(self.database)
+        config, operation = self.config()
+        calls = []
+        with patch.object(cd,'container',side_effect=lambda _c,_r,args,**kw:calls.append(args[-1])),                 patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
+            cd.compatibility(config,self.root,operation,expected)
+        self.assertIn('HOST_ARCHIVE_COMPLETION_INTENT_VERSION!==1', calls[0])
+        with connection(self.database) as database:
+            database.execute("UPDATE research_control_events SET phase='ready'")
+        with self.assertRaisesRegex(ValueError,'host_archive_native_claim_conflict'):
+            cd.snapshot(self.database, settled=False)
+        with connection(self.database) as database:
+            database.execute("UPDATE research_control_events SET phase='sent'")
+            database.execute("UPDATE research_control_ops SET input_hash='wrong' WHERE operation_id=?", (complete,))
+        with self.assertRaisesRegex(ValueError,'host_archive_native_claim_conflict'):
+            cd.snapshot(self.database)
+
     def test_host_archive_requires_the_original_sqlite_guard_on_candidate_and_rollback(self):
         self.install()
         command = 'd1111111-1111-4111-8111-111111111111'
