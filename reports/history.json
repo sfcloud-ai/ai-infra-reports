@@ -3056,6 +3056,54 @@
       "revision": 1,
       "fingerprint": "703679bd4d020568a4aaab851e1b1784e34d1c92786841384e7feb09463e64c6",
       "content_sha256": "b98c9224bf42ff6eac6105bbf852c4042e76a8d2132334f4319813280718f188"
+    },
+    {
+      "id": "2026-12-02-amazon-ergo-release-20261201",
+      "event_key": "amazon-ergo-release-20261201",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "71f66e325874326654cde7f9799b439ea60ec9be3d4de19199a5439f77265f37",
+      "content_sha256": "041e2ca6f423aa9b672b1fafaefc514067c9dc8530ba7fd4caf7aab8822c64f9"
+    },
+    {
+      "id": "2026-12-02-deepinfer-closed-and-infra-index-20261202",
+      "event_key": "deepinfer-closed-and-infra-index-20261202",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "156470d6d58424707266fdc85a011bf7271ba0756fb891c115a88031f81e4bbc",
+      "content_sha256": "e525a47bdfaf89dddc3a32310d19a1b7425eceb7735586eaf4eecc25d479f511"
+    },
+    {
+      "id": "2026-12-02-lerobot-pr-4554",
+      "event_key": "lerobot-pr-4554",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "4c3deea2bbaa717aa69dd3f791708b9cdead7127301e0cf0c0ea6571809164cf",
+      "content_sha256": "3b61de73bc424401cbf8d6386f5e60c2b416cbf871e326de4e337c50defbff47"
+    },
+    {
+      "id": "2026-12-02-sglang-pr-48842",
+      "event_key": "sglang-pr-48842",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "bbaa720b730f98841813bb5c16be3b6c8c45e4a44bbd6f649570fad1762312a1",
+      "content_sha256": "21f65064dfa01acfe3a1d9a53317ad6ff74853a7e1c83477b83a8f5e6a6a7717"
+    },
+    {
+      "id": "2026-12-02-small-model-official-and-fixed-card-20261202",
+      "event_key": "small-model-official-and-fixed-card-20261202",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "1c45da0d92be65366780d9ae8999bca2d17391803be8c11fc0c0ba120280db5a",
+      "content_sha256": "c650021956fb92c143edf765f34b45e22a97efe5a91dd9f30c300eb682195c8e"
+    },
+    {
+      "id": "2026-12-02-vllm-pr-69184",
+      "event_key": "vllm-pr-69184",
+      "date": "2026-12-02",
+      "revision": 1,
+      "fingerprint": "bd616140f8e53b5f4fb009cda48d175082d71921b6fde25f4d2c008abd0bbabe",
+      "content_sha256": "14bda1e537975d2fb92bde8383c0da3b6c6e4e3a2e78998b55114e2db6b1ad5a"
     }
   ]
 }

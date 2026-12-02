@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-03",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-03",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。厂商文章缺失，引擎续页未查全，具身72小时20/22。四类跨仓各两页。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配：ROCm 主机页预算与 PP 的 CPU KV 块",
+      "summary": "SGLang 把空闲 GTT 纳入适用的主机 KV 池启动预算，vLLM 按最大流水线阶段统一 CPU KV 块的大小。",
+      "sha256": "4d5ba7ffb9fa7f8d0596e4011e95d0feb81d0e4d67b651d2d4a92b79555f10b0"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台：Groq 3 LPX 的量子纠错解码实验",
+      "summary": "NVIDIA 在量子纠错解码图内比较 LPU 和其他实现。单片窗口延迟与整次解码或每轮迭代分开。",
+      "sha256": "6fa40d8a5104497c33113dbc4bda786837bf7b4eda4ba52e9c8c9037bae7691a"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构：Qwen4Exp 的 QSA 环对齐共享注意力块",
+      "summary": "vLLM 扩展原始 key 环容量的计算，并在混合 attention 与 Mamba 时提前声明块对齐。",
+      "sha256": "9720252c8ecbf6b61c769e370d518015abe0716f0fea42ba776ad131c6dabf69"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练：72 小时回看的关系控制与精密装配",
+      "summary": "两篇作者 v1 分别检验对象关系给控制策略提供进度信号，以及精密放置的毫米级门槛。",
+      "sha256": "db3f09b153959b684d43a20d5c6aa5023157fdef6d96cb87724310324a2004b1"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型：RTX 5090 的 DeepSeek V2 Lite FP8 调优",
+      "summary": "Triton MoE 新增一项 FP8 配置表。作者的指定算子更快，端到端服务对照仍在 ±1.1% 内。",
+      "sha256": "f516070af62a3e178ab41439401218edbf1b1a3ac670cce649d045236583f4d4"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动：SGLang 的 DSA 分片接入 Mooncake",
+      "summary": "SGLang 跨预填充 CP rank 保存和回载 DSA 页。vLLM 与 DeepInfer 分别记录当期改动与实际检索范围。",
+      "sha256": "7f5a78fcc7e92156ad908d695c57c325d4bcd4bfa8c434644ec5311a553ccb46"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-sglang-pr-54612",
+      "event_key": "sglang-pr-54612",
+      "title": "SGLang 为 ROCm HiCache 主机池核算空闲 GTT",
+      "summary": "对实际计入 GTT 的主机池，在固定页之前读取空闲量并与适用的 TTM 上限取小。MI355X 作者探针覆盖不同申请量。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54612/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-03-vllm-pr-69348",
+      "event_key": "vllm-pr-69348",
+      "title": "vLLM 按最大 PP 阶段统一 CPU KV 块大小",
+      "summary": "scheduler 与 worker 使用同一最大阶段口径。作者在双 B300、PP2 上覆盖不等层分段、默认 CPU 池和 tiering。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69348/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-03-nvidia-groq3-lpx-qec-20261202",
+      "event_key": "nvidia-groq3-lpx-qec-20261202",
+      "title": "NVIDIA 公布 Groq 3 LPX 量子纠错解码实验",
+      "summary": "图 6 在相同解码图下比较实现，区分整次解码和单轮迭代。另一个 36 轮实验最慢片上窗口为 5.81 微秒。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/run-low-latency-quantum-workloads-on-nvidia-groq-3-lpx/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-03-vllm-pr-71242",
+      "event_key": "vllm-pr-71242",
+      "title": "vLLM 对齐 Qwen4Exp QSA 环与共享注意力块",
+      "summary": "原始 key 环容量取二次幂。QSA 后端把开放压缩组和环的要求交给全局块规划。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71242/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-03-embodied-atom-coverage-20261203",
+      "event_key": "embodied-atom-coverage-20261203",
+      "title": "具身论文检索与两篇作者 v1 的 72 小时回看",
+      "summary": "24 小时 Atom 返回零项，72 小时首屏返回 20/22。读到的两篇作者 v1 分别涉及关系控制和精密装配。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202612012220+TO+202612022220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=20&search_query=cat%3Acs.RO+AND+%28all%3A%22robot+learning%22+OR+all%3A%22robot+policy%22%29+AND+submittedDate%3A%5B202611292220+TO+202612022220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/html/2612.02433v1",
+        "https://arxiv.org/html/2611.41336v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-03-vllm-pr-66621",
+      "event_key": "vllm-pr-66621",
+      "title": "vLLM 新增 RTX 5090 的 DeepSeek V2 Lite FP8 MoE 配置",
+      "summary": "作者在 M=1536 时测得算子约 829→700 微秒，指定端到端延迟对照在 ±1.1% 内。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/66621/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-03-sglang-pr-53588",
+      "event_key": "sglang-pr-53588",
+      "title": "SGLang 让 prefill CP 的 DSA 分片接入 Mooncake",
+      "summary": "按页所有者保存并轮转回载，存储键去掉 CP rank，空条带继续进入 ACK 序列。作者在测试构建中逐字节比较读回页。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53588/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-03-deepinfer-closed-and-infra-index-20261203",
+      "event_key": "deepinfer-closed-and-infra-index-20261203",
+      "title": "DeepInfer 官方 closed PR 与文章索引状态",
+      "summary": "46 条已读 closed PR 没有窗内合入，已读历史基础设施索引，当前技术正文仍未查全。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "6b19fba1e20759c7ab9e9ae8595ac59a74e32a0f13de7349c1668e62cb46ca52",
+      "alt": "12 月 3 日六专题海报。GTT 预检与 PP CPU KV、Groq 量子纠错、Qwen4Exp QSA、72 小时具身回看、RTX 5090 FP8、DSA Mooncake。部分晨报｜覆盖缺口：架构、具身、引擎。厂商文章缺失，引擎续页未查全，具身72小时20/22。四类跨仓各两页。"
+    },
+    {
+      "path": "assets/pp-cpu-kv-chunks.png",
+      "sha256": "ecf277586d3f2a22768a94e2eb2acaf9df6106b239973d16d839cb7f6a81acb3",
+      "alt": "vLLM 作者在双 B300 的 Qwen3-0.6B 上测默认 CPU 池 8 GB，分段 10/18 层。旧版 scheduler、stage 0、stage 1 块数为 1,525、1,525、847，修订版均为 847。因不足以容纳所需 1,131 块，该行 CPU 前缀命中轮实为零命中。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
