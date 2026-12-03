@@ -1,0 +1,171 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-04",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-04",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。论文限流，部分博客与较宽引擎窗口未查全。四类跨仓各两页。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配：SDSA 工作区与连续 KV 页写回",
+      "summary": "vLLM 限制 SDSA 索引工作区并增加 BF16 DCP。SGLang 合并 HiCache 写向连续主机页的 D2H 拷贝。",
+      "sha256": "0d513c35a96e5529621f45519bbf88cd2a89a4c2cd50680d75131e8a646b6213"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台：CUDA Tile/SIMT 预览与 gfx950 的 KV 写入",
+      "summary": "CUDA 13.5 预览在同一 kernel 调用 Tile 与 SIMT 库。vLLM 在 MI355X 上报告量化 KV 写内核对照。",
+      "sha256": "132114d2b960a9169d7aa8f9b35c0e1cd23927e9bef78fc0d2d32bbd5e171cb1"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构：Gemma-4 给 DFlash 恢复词表与嵌入尺度",
+      "summary": "SGLang 为复制词表走本地全词表 Top-K，并让 DFlash 取回训练时的原始嵌入尺度。",
+      "sha256": "ae7551d138b846fe44de4de00171aa674ae99bde0448e75c3c85043d012d426f"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练：Alpamayo 仿真后训练与 OMX 目标限位",
+      "summary": "NVIDIA 说明人形闭环模拟与矿区数据流程，LeRobot 为 OMX follower 增加独立的可选关节目标裁剪。",
+      "sha256": "e25c826cc774ec95172c14ecb3d089ec3dd7b7c0ec4f1039451cd89c45fc4916"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型：Qwen3-30B-A3B Thinking 的 AMD FP8 配方",
+      "summary": "vLLM 为 AMD PTPC FP8 checkpoint 增加配方，分别记录 MI325X、MI355X 启动和较早 nightly 的质量对照。",
+      "sha256": "e6d267fb4b0cc0bd08eea79c8255c508e28ada93a61fe930bd0dd915c7a382d1"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动：SGLang 向 Dynamo 报告 KVCR 驻留",
+      "summary": "SGLang 发布 KVCR 实际 DRAM 驻留事件。vLLM 合入及 DeepInfer 的有限覆盖分别记录。",
+      "sha256": "ba98c7c23ffc067a1189225175d018e37cdf350faa62a9b5e494529a33600be7"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-04-vllm-pr-71276",
+      "event_key": "vllm-pr-71276",
+      "title": "vLLM 限制 Nemotron Shortcut 的 SDSA 工作区并增加 BF16 DCP",
+      "summary": "密集打分按 2 GiB 预算分块。作者的 DCP 对照约为单独 TP 的 3.7 倍 KV 容量，接近最大长度的冷 prompt 预填充约慢 8%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71276/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52465",
+      "event_key": "sglang-pr-52465",
+      "title": "SGLang 合并 HiCache 连续主机页写回",
+      "summary": "作者在 H200 连续目的页的单独写回中，页大小 1 为 267→92 ms。另一组多轮服务有独立指标。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/52465/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-04-nvidia-cuda-135-tile-simt-preview-20261203",
+      "event_key": "nvidia-cuda-135-tile-simt-preview-20261203",
+      "title": "CUDA 13.5 预览 Tile/SIMT 同一 kernel 互操作",
+      "summary": "受支持的 SIMT 库设备函数可接入 Tile kernel，厂商给出 cuFFTDx 与 NVSHMEM 的分布式 FFT 样例。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-04-vllm-pr-70540",
+      "event_key": "vllm-pr-70540",
+      "title": "vLLM 为 gfx950 切换单 wave 量化 KV 写入",
+      "summary": "作者单 MI355X 写内核在给定大负载下快约 2.7–3.9 倍，真实模型端到端变化处于 A/A 波动量级。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70540/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52081",
+      "event_key": "sglang-pr-52081",
+      "title": "SGLang 修复 Gemma-4 与 DFlash 的词表和嵌入契约",
+      "summary": "对复制词表走本地 Top-K。倒数缩放钩子为草稿恢复原始嵌入尺度，作者核验指定 H200 TP2 组合。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/52081/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-04-nvidia-alpamayo-2-edge-robotics-posttrain-20261203",
+      "event_key": "nvidia-alpamayo-2-edge-robotics-posttrain-20261203",
+      "title": "NVIDIA 公开 Alpamayo 机器人后训练与闭环仿真方法",
+      "summary": "人形导航用示范微调，闭环评估使用 SONIC 与 MuJoCo。矿区轨迹另由 Isaac Sim 生成。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/enable-reasoning-based-robotic-navigation-with-nvidia-alpamayo/"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-04-lerobot-pr-5606",
+      "event_key": "lerobot-pr-5606",
+      "title": "LeRobot 为 OMX follower 增加可选关节目标限位",
+      "summary": "配置关节先裁剪目标再应用相对位移约束。CPU mock 核验动作顺序，记录器仍保存裁剪前命令。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5606/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-04-vllm-pr-68682",
+      "event_key": "vllm-pr-68682",
+      "title": "vLLM 增加 Qwen3-30B-A3B Thinking 的 AMD FP8 配方",
+      "summary": "区分 AMD PTPC FP8 权重及官方基线卡。作者给出 MI325X、MI355X 的启动和 KV 容量，较早 nightly 的质量试验单列。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/68682/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52402",
+      "event_key": "sglang-pr-52402",
+      "title": "SGLang 向 Dynamo 发布 KVCR 的 DRAM 驻留事件",
+      "summary": "Dynamo 通过 KVCR 的存入与移除事件维护独立库存。跨 worker 对照发生在 rebase 前，rebased head 另有单引擎公告验证。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/52402/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-04-deepinfer-closed-and-infra-index-20261204",
+      "event_key": "deepinfer-closed-and-infra-index-20261204",
+      "title": "DeepInfer 官方 closed PR 与文章索引状态",
+      "summary": "46 条已读 closed PR 无窗内合入。已取得历史基础设施索引，当前技术文章正文仍未查全。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/open-infra-index/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "c28ef4843868b9d6bfbaa8034693667371b68d8142fdafbbdf0b2a6d880642ed",
+      "alt": "12 月 4 日六专题海报。SDSA 和 HiCache、CUDA 预览与 MI355X 写内核、Gemma-4 DFlash、Alpamayo 仿真及 OMX、AMD FP8 配方、KVCR 驻留。部分晨报｜覆盖缺口：架构、具身、引擎。论文限流，部分博客与较宽引擎窗口未查全。四类跨仓各两页。"
+    },
+    {
+      "path": "assets/hicache-writeback.png",
+      "sha256": "3244f823a2ce04cdd3f7d64cab25df1a6aaf0a04ee7858cbd12bbc2bf1257b22",
+      "alt": "H200 上的 HiCache 单独写回作者对照。连续主机槽、BF16、32K token、32 层、8 个 KV head、head dim 128。页大小 1 为 267 到 92 ms，页大小 16 为 105 到 92 ms。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
