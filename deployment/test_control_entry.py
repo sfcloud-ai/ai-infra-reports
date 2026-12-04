@@ -127,7 +127,7 @@ class ControlTests(unittest.TestCase):
         unit.write_text('fixed unit')
         publisher_path.write_text('configuration one')
         config_path.write_text(json.dumps({'unit':str(unit),'publisher_config':str(publisher_path),
-            'state':str(self.root),'base':str(self.root)}))
+            'state':str(self.root),'base':str(self.root),'control':str(self.root)}))
         (self.root / 'active.json').write_text(json.dumps({'commit':self.before}))
         (self.root / 'health.json').write_text(json.dumps({'healthy':True,'commit':self.before,
             'checked_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'successful_checks':2}))
@@ -137,6 +137,8 @@ class ControlTests(unittest.TestCase):
             before = control.application(self.root)
             publisher_path.write_text('configuration two')
             after = control.application(self.root)
+            with self.assertRaisesRegex(ValueError, 'configured_control_directory_changed'):
+                control.application(self.root / 'old-default')
         self.assertEqual(before['config_sha256'], after['config_sha256'])
         self.assertNotEqual(before['publisher_config_sha256'], after['publisher_config_sha256'])
 
