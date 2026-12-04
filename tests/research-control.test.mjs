@@ -2517,7 +2517,8 @@ test('T4 atomically consumes a reserve grant and treats lost acknowledgement as 
   assert.throws(()=>consumeDirectDispatch(s.db,config,second,now+10),/direct_dispatch_fenced/);
  }finally{s.close();}
 });
-for(const kind of ['source','model'])test('direct '+kind+' cannot settle measured work without its consumed host grant',async()=>{
+for(const [kind,format] of [['source','versioned'],['source','unversioned'],['source','single-step'],['model','model']]){
+test('direct '+format+' cannot settle measured work without its consumed host grant',async()=>{
  const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
  const s=setup();
  try{
@@ -2527,6 +2528,13 @@ for(const kind of ['source','model'])test('direct '+kind+' cannot settle measure
   const op=kind==='source'?source():source('editor','model');
   const reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
   assert.equal(grant.dispatch_granted,true,grant.code);
+  if(kind==='source'&&format!=='versioned'){
+   // Recreate the immutable receipt written by the earlier host protocol.
+   delete grant.direct_grant.source_dispatch_version;
+   s.db.prepare('UPDATE research_control_commands SET result=? WHERE command_id=?')
+    .run(JSON.stringify(grant),reservation.command_id);
+  }
+  const staged=kind==='source'&&format!=='single-step';
   const dispatch={id,command_id:reservation.command_id,operation_id:op.operation_id,
    receipt_hash:researchCommandReceipt(s.db,id,reservation.command_id).original_grant_receipt_sha256};
   let archiveHead=null;
@@ -2538,7 +2546,18 @@ for(const kind of ['source','model'])test('direct '+kind+' cannot settle measure
      attempts_in_this_operation:1,content_sha256:bodyHash,artifacts:{
       'response.body.bin':{bytes:body.length,sha256:bodyHash},
       'response.headers.bin':{bytes:headers.length,sha256:digest(headers)}}})};
-   const packet=packRoleResult({result,body_base64:body.toString('base64'),headers_base64:''},
+   let packet;
+   if(format==='single-step'){
+    delete result.artifacts;
+    result.bytes=body.length;
+    const bytes=Buffer.from(JSON.stringify(result)+'\n');
+    const root='role-evidence/'+op.operation_id;
+    const files=[['result.json',bytes],['body',body]].map(([name,data])=>
+     ({path:root+'/'+name,sha256:digest(data),content_base64:data.toString('base64')}));
+    const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+     request_id:id,report_date:DAY,previous_sha256:archiveHead,files}));
+    packet={bytes:wire,archive_sha256:digest(wire),result_sha256:digest(bytes)};
+   }else packet=packRoleResult({result,body_base64:body.toString('base64'),headers_base64:''},
     op.operation_id,randomUUID(),archiveHead);
    const stored=receiveDirectResearchArchive(s.db,config,auth,packet.archive_sha256,packet.bytes,now+15);
    assert.equal(stored.hash,packet.archive_sha256);
@@ -2549,18 +2568,42 @@ for(const kind of ['source','model'])test('direct '+kind+' cannot settle measure
   };
   const code='direct_'+kind+'_result_binding';
   assert.equal(attempt(reservation.command_id).code,code);
-  if(kind==='source'){
+  if(staged){
    consumeDirectDispatch(s.db,config,{...dispatch,operation:'source-prepare'},now+10);
    assert.equal(attempt(reservation.command_id).code,code);
   }
   const unsettled=s.db.prepare('SELECT phase,elapsed_seconds FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
   assert.equal(unsettled.phase,'intent');
   assert.equal(unsettled.elapsed_seconds,null);
-  consumeDirectDispatch(s.db,config,{...dispatch,operation:kind==='source'?'source-start':'dispatch'},now+12);
+  consumeDirectDispatch(s.db,config,{...dispatch,operation:staged?'source-start':'dispatch'},now+12);
   assert.equal(attempt(randomUUID()).code,code);
   const valid=attempt(reservation.command_id);
   assert.equal(valid.status,'committed',valid.code);
   assert.equal(valid.run.charged_seconds,1);
+ }finally{s.close();}
+});
+}
+test('direct v3 cannot turn a body with Slack-style sibling metadata into a zero-dispatch settlement',()=>{
+ const s=setup();
+ try{
+  const run=start(s),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const op=source(),reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
+  assert.equal(grant.dispatch_granted,true,grant.code);
+  const body=Buffer.from(JSON.stringify({status:'not_dispatched'}));
+  const sibling=Buffer.from(JSON.stringify({operation_id:op.operation_id,sha256:digest(body),
+   kind:'source',key:op.key,input_sha256:op.input_sha256,input:op.input,bytes:body.length,
+   elapsed_seconds:1,max_seconds:op.max_seconds,attempts:1,exit_code:0,http_status:'200',error:''}));
+  const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+   request_id:id,report_date:DAY,previous_sha256:null,files:[['response',body],['result.json',sibling]].map(([path,data])=>
+    ({path,sha256:digest(data),content_base64:data.toString('base64')}))}));
+  const hash=digest(wire);
+  assert.equal(receiveDirectResearchArchive(s.db,config,auth,hash,wire,now+13).hash,hash);
+  const result=direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+   archive_sha256:hash,file_sha256:digest(body),native_result:null},grant.run),now+14);
+  assert.equal(result.code,'source_not_dispatched_evidence');
+  assert.equal(s.db.prepare('SELECT phase FROM research_control_ops WHERE operation_id=?').get(op.operation_id).phase,'intent');
  }finally{s.close();}
 });
 for(const consumed of [false,true])test(consumed?'direct consumed dispatch rejects a local claim of zero network calls':'direct expired undispatched grant preserves the original receipt and never replays dispatch',()=>{

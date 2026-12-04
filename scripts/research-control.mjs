@@ -403,8 +403,9 @@ function classifyStoredResult(db,run,op,cache){
  if(op.phase!=='acknowledged'||!op.result_archive||!op.result_file)return null;
  const decoded=commandArchive(db,run.request_id,op.result_archive,cache),file=decoded?.byHash.get(op.result_file);if(!file)return null;
  const layered=isLayeredResearchPlan(JSON.parse(Buffer.from(run.plan)));
- // Original v3 sources settled the body hash; authenticated metadata was a sibling.
- if(!layered&&op.kind==='source'){
+ const direct=directResearchArchiveRun(db,run.request_id);
+ // Original Slack v3 sources settled the body hash; authenticated metadata was a sibling.
+ if(!direct&&!layered&&op.kind==='source'){
   const matches=[];
   for(const candidate of decoded.files){
    if(!candidate.path.endsWith('.json'))continue;
@@ -428,7 +429,7 @@ function classifyStoredResult(db,run,op,cache){
   if(result.operation_id!==op.operation_id||result.request_id!==run.request_id)return null;
  }else{
   if(layered&&(result.operation_id!==op.operation_id||result.request_id!==run.request_id))return null;
-  if(!layered&&result.status!=='not_dispatched'&&db.prepare('SELECT count(*) AS n FROM research_control_ops WHERE request_id=? AND result_file=?').get(run.request_id,op.result_file).n!==1)return null;
+  if(!direct&&!layered&&result.status!=='not_dispatched'&&db.prepare('SELECT count(*) AS n FROM research_control_ops WHERE request_id=? AND result_file=?').get(run.request_id,op.result_file).n!==1)return null;
   try{if(researchSourceIdentity({method:'GET',url:result.url}).hash!==op.input_hash)return null;}catch{return null;}
  }
  // A trusted researcher's archived no-dispatch declaration can close an
@@ -485,7 +486,8 @@ function classifyStoredResult(db,run,op,cache){
   }
   return {authenticated:true,outcome:'not_dispatched',archive_sha256:op.result_archive,file_sha256:op.result_file};
  }
- if(directResearchArchiveRun(db,run.request_id)&&!consumedDirectWork(db,run,op,result))return null;
+ if(direct&&(!consumedDirectWork(db,run,op,result)||
+  op.kind==='source'&&(!directSourceResultBound(op,result,op.elapsed_seconds)||!directSourceArtifactsValid(db,op,result,decoded))))return null;
  if(op.kind==='source' && decoded.files.some(f=>f.path===followupPath(op.operation_id))){
   const followup=archivedFollowup(decoded.files,result,file.data,op);
   if(!followup)return null;
@@ -929,15 +931,8 @@ function apply(db,c,now,config,commandHash,direct=false){
      if(op.kind==='model')need(['success','ok','partial','failed','timeout'].includes(candidate.stage_status??candidate.status),code);
     }
     if(direct&&op.kind==='source'&&candidate?.status!=='not_dispatched'){
-     need(candidate?.transport==='node_https_v1'&&candidate.dispatch_started===true&&candidate.attempts_in_this_operation===1&&
-      candidate.request_id===run.request_id&&candidate.operation_id===op.operation_id&&candidate.input_sha256===op.input_hash&&
-      elapsed!==null&&candidate.elapsed_seconds===elapsed&&['ok','failed','timeout'].includes(candidate.status)&&
-      researchSourceIdentity({method:'GET',url:candidate.url}).hash===op.input_hash,'direct_source_result_binding');
-     for(const name of ['response.body.bin','response.headers.bin']){
-      const descriptor=candidate.artifacts?.[name],body=stored.byHash.get(descriptor?.sha256)?.data;
-      need(body&&body.length===descriptor.bytes&&(name!=='response.body.bin'||candidate.content_sha256===descriptor.sha256),
-       'direct_source_result_artifact');
-     }
+     need(directSourceResultBound(op,candidate,elapsed),'direct_source_result_binding');
+     need(directSourceArtifactsValid(db,op,candidate,stored),'direct_source_result_artifact');
     }
     if(boundPdf)need(stored.files.some(f=>f.path===followupPath(op.operation_id)),'edition_migration_pdf_settlement');
     const hasFollowup=stored.files.some(f=>f.path===followupPath(op.operation_id));
@@ -962,7 +957,7 @@ function apply(db,c,now,config,commandHash,direct=false){
       const observation=JSON.parse(stored.byHash.get(candidate.observation_sha256).data);
       need(researchMicros(observation.observed_at)<=BigInt(now)*1000n,'source_not_dispatched_future');
       if(budget)settlementCapabilities={cancellation_settlement_version:CANCELLATION_SETTLEMENT_VERSION};
-     }else need(!isLayeredResearchPlan(plan)&&['success','failed'].includes(classification?.outcome),'source_not_dispatched_evidence');
+     }else need(!direct&&!isLayeredResearchPlan(plan)&&['success','failed'].includes(classification?.outcome),'source_not_dispatched_evidence');
     }
    }
   }else need(c.args.archive_sha256===null&&c.args.file_sha256===null&&elapsed===null&&c.args.native_result===null,'unknown_preserves_charge');
@@ -1033,13 +1028,14 @@ function consumedDirectWork(db,run,op,result){
   if(!reservation||JSON.parse(Buffer.from(reservation.bytes)).action!=='reserve')return false;
   const grant=JSON.parse(reservation.result);
   const expectedHash=digest(JSON.stringify({type:'control_observed',result:grant})+'\n');
+  const sourceVersion=grant.direct_grant?.source_dispatch_version;
   return command.action===(staged?'direct_source_start':'direct_dispatch')&&command.request_id===run.request_id&&
    command.operation_id===op.operation_id&&command.receipt_hash===expectedHash&&
    receipt.status==='dispatch_consumed'&&receipt.command_id===command.command_id&&
    receipt.operation_id===op.operation_id&&receipt.receipt_hash===expectedHash&&
    receipt.kind===op.kind&&receipt.key===op.operation_key&&receipt.input_sha256===op.input_hash&&
    grant.dispatch_granted===true&&grant.direct_grant?.transport==='t4_direct_control_v1'&&
-   (op.kind!=='source'||staged===(grant.direct_grant.source_dispatch_version===DIRECT_SOURCE_DISPATCH_VERSION))&&
+   (op.kind!=='source'||sourceVersion===undefined||staged&&sourceVersion===DIRECT_SOURCE_DISPATCH_VERSION)&&
    grant.run?.owner_id===op.owner_id&&grant.run.epoch===op.epoch&&
    grant.operations?.some(member=>member.operation_id===op.operation_id&&member.kind===op.kind&&
     member.key===op.operation_key&&member.input_sha256===op.input_hash)&&
@@ -1047,6 +1043,26 @@ function consumedDirectWork(db,run,op,result){
    (result.grant_command_id===undefined||result.grant_command_id===command.command_id)&&
    (op.kind!=='model'||result.stage===op.operation_key);
  }catch{return false;}
+}
+function directSourceResultBound(op,result,elapsed){
+ if(result?.transport!=='node_https_v1'||result.dispatch_started!==true||result.attempts_in_this_operation!==1||
+    elapsed===null||result.elapsed_seconds!==elapsed||!['ok','failed','timeout'].includes(result.status))return false;
+ try{return researchSourceIdentity({method:'GET',url:result.url}).hash===op.input_hash;}
+ catch{return false;}
+}
+function directSourceArtifactsValid(db,op,result,stored){
+ if(!result.artifacts&&!directSourcePreparation(db,op.operation_id)){
+  // The original single-step archiver kept only the successful body.
+  const path='role-evidence/'+op.operation_id+'/body';
+  const body=stored.files.find(file=>file.path===path);
+  if(result.status!=='ok')return !body&&result.body_sha256===undefined&&result.content_sha256===digest(Buffer.alloc(0));
+  return !!body&&body.data.length>0&&body.data.length===result.bytes&&
+   result.body_sha256===body.sha256&&result.content_sha256===body.sha256;
+ }
+ return ['response.body.bin','response.headers.bin'].every(name=>{
+  const descriptor=result.artifacts?.[name],body=stored.byHash.get(descriptor?.sha256)?.data;
+  return body&&body.length===descriptor.bytes&&(name!=='response.body.bin'||result.content_sha256===descriptor.sha256);
+ });
 }
 function directSourceExpiry(db,operation){
  return db.prepare('SELECT request_id,result FROM research_control_commands WHERE command_id=?')
