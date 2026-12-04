@@ -323,7 +323,7 @@ test('role evidence packs into existing archive protocol with fixed bytes',async
 
 for(const stage of ['editor','research'])test('interactive '+stage+' claim binds exact input and rejects replay',async()=>{
  const {directClient}=await import('../scripts/direct-research-client.mjs');
- const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises');
  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
  const {createHash}=await import('node:crypto');
  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -334,10 +334,11 @@ for(const stage of ['editor','research'])test('interactive '+stage+' claim binds
  const extra=stage==='research'?{schema_version:'model_prepublication_continuation_v1',payload_sha256:digest(projected)}:{};
  const input=JSON.stringify({request_id:id,stage,...extra});
  const payloadFile=join(temp,'next-payload.json');
+ const stageStart=join(temp,'stage-start.json'),stageFinish=join(temp,'stage-finish.json');
  const now=1796292000000;
  const payload=JSON.stringify({type:'control_observed',result:{request_id:id,command_id:owner,
   dispatch_granted:true,operations:[{operation_id:op,kind:'model',key:stage,input_sha256:digest(input)}],
-  run:{lease_until:now+60000},direct_grant:{transport:'t4_direct_control_v1',
+  run:{lease_until:now+60000,epoch:2,revision:37},direct_grant:{transport:'t4_direct_control_v1',
    issued_at:(now/1000).toFixed(6),dispatch_deadline_ms:now+60000}}})+'\n';
  let calls=0;
  const request=async(_host,[verb,request_id,command_id,operation_id,receipt_hash])=>{
@@ -346,7 +347,7 @@ for(const stage of ['editor','research'])test('interactive '+stage+' claim binds
   return {status:'dispatch_consumed',request_id,command_id,operation_id,receipt_hash,
    kind:'model',key:stage,input_sha256:digest(input),reserved_seconds:900};
  };
- const claim=()=>directClient('isolated-t4',[stage+'-claim',id,paths[0],paths[1],op,paths[2],...(stage==='research'?[payloadFile]:[])],
+ const claim=()=>directClient('isolated-t4',[stage+'-claim',id,paths[0],paths[1],op,paths[2],stage==='research'?payloadFile:stageStart],
   request,()=>1000,()=>5000);
  try{
   await writeFile(paths[0],payload);
@@ -372,8 +373,21 @@ for(const stage of ['editor','research'])test('interactive '+stage+' claim binds
   assert.equal(result.operation_id,op);
   assert.equal(result.reserved_seconds,900);
   assert.equal(result.native_dispatch.status,'dispatch_consumed');
-  await assert.rejects(claim(),/direct_dispatch_not_confirmed/);
-  assert.equal(calls,2);
+  if(stage==='editor'){
+   const startBytes=await readFile(stageStart),start=JSON.parse(startBytes);
+   assert.equal(start.grant_revision,37);assert.equal(start.epoch,2);
+   assert.equal(start.operation_id,op);assert.equal(start.input_sha256,digest(input));
+   const finish=await directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],
+    async()=>assert.fail('Local finish must not contact T4'));
+   assert.equal(finish.stage_start_sha256,digest(startBytes));
+   assert.deepEqual(JSON.parse(await readFile(stageFinish)),finish);
+   assert.ok(finish.elapsed_seconds>0);
+   await assert.rejects(claim(),{code:'EEXIST'});
+   assert.equal(calls,1);
+  }else{
+   await assert.rejects(claim(),/direct_dispatch_not_confirmed/);
+   assert.equal(calls,2);
+  }
  }finally{await rm(temp,{recursive:true,force:true});}
 });
 

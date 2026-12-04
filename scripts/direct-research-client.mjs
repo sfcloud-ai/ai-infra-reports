@@ -178,10 +178,35 @@ export async function runDirectOperation(grantPath,timingPath,operation,run,opti
  // The trusted executor starts the actual fetch/model call synchronously here.
  return run(context);
 }
+function editorClockFields(context,wall){
+ return {
+  clock:'node_hrtime_v1',stage:'editor',request_id:context.request_id,operation_id:context.operation_id,
+  grant_command_id:context.command_id,grant_revision:context.grant.run.revision,epoch:context.grant.run.epoch,
+  input_sha256:context.input_sha256,reserved_seconds:context.reserved_seconds,
+  started_at:new Date(wall()).toISOString(),start_monotonic_ns:process.hrtime.bigint().toString()
+ };
+}
+async function finishEditorClock(id,stageStart,destination,wall){
+ const bytes=await boundedFile(stageStart,32768), original=JSON.parse(bytes);
+ need(original?.clock==='node_hrtime_v1'&&original.stage==='editor'&&original.request_id===id&&
+  UUID.test(original.operation_id??'')&&/^[0-9]{1,20}$/.test(original.start_monotonic_ns??''),'editor_stage_clock_binding');
+ const end=process.hrtime.bigint(), elapsed=Number(end-BigInt(original.start_monotonic_ns))/1e9;
+ need(elapsed>0&&elapsed<=original.reserved_seconds,'editor_stage_clock_outside_grant');
+ const timing={stage:'editor',request_id:id,operation_id:original.operation_id,stage_start_sha256:hash(bytes),
+  end_monotonic_ns:end.toString(),finished_at:new Date(wall()).toISOString(),elapsed_seconds:elapsed};
+ const file=await open(destination,'wx',0o600);
+ try{await file.writeFile(JSON.stringify(timing)+'\n');await file.sync();}
+ finally{await file.close();}
+ return timing;
+}
 export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now){
  const [op,id,first,second,third,...rest]=args;
  need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim'].includes(op)||rest.length===0),'invalid_direct_client_args');
  const round=(a,body)=>request(host,a,body);
+ if(op==='editor-finish'){
+  need(args.length===4&&isAbsolute(first??'')&&isAbsolute(second??''),'invalid_direct_client_args');
+  return finishEditorClock(id,first,second,wall);
+ }
  if(op==='source-stop-recover'){
   need(args.length===4,'invalid_direct_client_args');
   const bytes=await boundedFile(first,32768),stop=JSON.parse(await boundedFile(second,8192));
@@ -194,9 +219,10 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
  }
  if(['editor-claim','research-claim'].includes(op)){
   const stage=op==='editor-claim'?'editor':'research';
-  const [grant,timing,operation,input,payload]=args.slice(2);
-  need((args.length===6||stage==='research'&&args.length===7)&&UUID.test(operation??'')&&
-   [grant,timing,input].every(p=>isAbsolute(p??'')),'invalid_direct_client_args');
+  const [grant,timing,operation,input,extra]=args.slice(2);
+  const editor=stage==='editor',payload=editor?undefined:extra;
+  need((!editor&&args.length===6||args.length===7)&&UUID.test(operation??'')&&
+   [grant,timing,input,...(editor?[extra]:[])].every(p=>isAbsolute(p??'')),'invalid_direct_client_args');
   const bytes=await boundedFile(input,512*1024),frozen=JSON.parse(bytes);
   need(frozen?.request_id===id&&frozen.stage===stage,'direct_'+stage+'_input_binding');
   if(stage==='research'&&frozen.schema_version==='model_prepublication_continuation_v1'){
@@ -209,13 +235,29 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
    need(payload===undefined,'unexpected_direct_payload');
    if(stage==='research')need(validResearchStageSources(frozen.sources),'direct_research_sources_required');
   }
-  return runDirectOperation(grant,timing,operation,context=>{
-   // The already-selected interactive role immediately runs under this grant.
-   return {status:stage+'_dispatch_consumed',request_id:context.request_id,operation_id:operation,
-    grant_command_id:context.command_id,input_sha256:context.input_sha256,
-    receipt_sha256:context.receipt_hash,reserved_seconds:context.reserved_seconds,
-    native_dispatch:context};
-  },{host,request,monotonic,wall,expected:{kind:'model',key:stage,requestId:id,input_sha256:hash(bytes)}});
+  let startFile=null;
+  let retryable=false;
+  try{
+   return await runDirectOperation(grant,timing,operation,async context=>{
+    // Emit the sample from this successful claim, before allowing editing.
+    if(startFile){
+     const started=editorClockFields(context,wall);
+     await startFile.writeFile(JSON.stringify(started)+'\n');await startFile.sync();
+    }
+    return {status:stage+'_dispatch_consumed',request_id:context.request_id,operation_id:operation,
+     grant_command_id:context.command_id,input_sha256:context.input_sha256,
+     receipt_sha256:context.receipt_hash,reserved_seconds:context.reserved_seconds,
+     native_dispatch:context};
+   },{host,request,monotonic,wall,
+    beforeClaim:editor?async()=>{startFile=await open(extra,'wx',0o600);}:undefined,
+    expected:{kind:'model',key:stage,requestId:id,input_sha256:hash(bytes)}});
+  }catch(error){
+   retryable=!!startFile&&error instanceof DirectDispatchNotStarted;
+   throw error;
+  }finally{
+   await startFile?.close();
+   if(retryable)await unlink(extra);
+  }
  }
  if(op==='control'){
   need(args.length===3||args.length===4&&isAbsolute(second),'invalid_direct_client_args');
