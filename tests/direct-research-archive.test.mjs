@@ -226,6 +226,25 @@ for(const continuation of [false,true])test('model stage binds frozen input and 
  }finally{await rm(temp,{recursive:true,force:true});}
 });
 
+test('reserve releases its timing lock only for a confirmed pre-start transport rejection',async()=>{
+ const {directClient}=await import('../scripts/direct-research-client.mjs');
+ const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const scratch=await mkdtemp(join(tmpdir(),'direct-reserve-timing-'));
+ const commandFile=join(scratch,'command.json'),timing=join(scratch,'timing.json');
+ const busy={status:'not_started',code:'handoff_lock_busy',retryable:true};
+ const unknown={status:'not_confirmed',code:'direct_result_unknown'};
+ const args=['control',id,commandFile,timing];
+ try{
+  await writeFile(commandFile,JSON.stringify({request_id:id,command_id:owner,action:'reserve'}));
+  assert.deepEqual(await directClient('isolated-t4',args,async()=>busy),busy);
+  await assert.rejects(readFile(timing),{code:'ENOENT'});
+  assert.deepEqual(await directClient('isolated-t4',args,async()=>unknown),unknown);
+  assert.equal((await readFile(timing)).length,0);
+  await assert.rejects(directClient('isolated-t4',args,async()=>assert.fail('Retained intent must not send again')),{code:'EEXIST'});
+ }finally{await rm(scratch,{recursive:true,force:true});}
+});
+
 test('fixed role CLI launches original model thread and writes one durable result', {skip:process.platform==='win32'},async()=>{
  const {mkdtemp,writeFile,readFile,rm,mkdir}=await import('node:fs/promises');
  const {tmpdir,uptime}=await import('node:os'),{join}=await import('node:path');

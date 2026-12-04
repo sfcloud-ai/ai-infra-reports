@@ -1,7 +1,7 @@
 import {validResearchStageSources} from './research-stage-input.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {open,readFile,stat} from 'node:fs/promises';
+import {open,readFile,stat,unlink} from 'node:fs/promises';
 import {uptime} from 'node:os';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -224,10 +224,14 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   need(command.action!=='resume','direct_resume_requires_verified_recovery');
   if(command.action==='reserve')need(isAbsolute(second??''),'direct_dispatch_timing_path_required');
   const f=second?await open(second,'wx',0o600):null;
+  let releaseTiming=false;
   try{
    const started=monotonic(),wallStarted=wall();
    const r=await round([op,id,command.command_id,String(body.length)],body);
-   if(r.status==='not_started'||r.status==='not_confirmed')return r;
+   if(r.status==='not_started'||r.status==='not_confirmed'){
+    releaseTiming=!!f&&lockBusy(r);
+    return r;
+   }
    need(r.request_id===id&&r.command_id===command.command_id&&r.command_sha256===hash(body),'direct_control_receipt_binding');
    if(r.dispatch_granted){
     need(f&&r.run?.owner_id===command.owner_id&&r.run?.epoch===command.epoch,'stale_direct_dispatch');
@@ -236,7 +240,10 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
     await f.sync();
    }
    return r;
-  }finally{await f?.close();}
+  }finally{
+   await f?.close();
+   if(releaseTiming)await unlink(second);
+  }
  }
  if(op==='put'){
   need(args.length===5&&UUID.test(first??'')&&/^[1-9][0-9]{0,6}$/.test(second??''),'invalid_direct_client_args');
