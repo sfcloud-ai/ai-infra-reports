@@ -6,7 +6,7 @@ import {acceptResearchControl,queueResearchControl} from './research-control-inb
 // Durable discovery is separate from publication and delivery. A scan records
 // authenticated envelopes before advancing its watermark; file reads can then
 // retry without expiring or blocking discovery of later reports.
-import {acceptQueuedPublish,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat} from './report-handoff.mjs';
+import {acceptQueuedPublish,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {dayCommand} from './producer-day.mjs';
 import {installScheduledTables} from './scheduled-delivery-state.mjs';
 import {scopeDigest} from './handoff-state.mjs';
@@ -138,12 +138,13 @@ export class PublisherInbox{
     const bytes=await slack.download(event),bundle=await decodeBundle(bytes);
     requireThat(bundle.data.request_id===row.request_id&&bundle.hash===row.hash,'Original publish bundle mismatch');
     requireCompleteEdition(bundle.report);
+    requireReportEventKeyIntake(bundle.report);
     consumeFencedEnvelope(this.state,this.config.producer_fence,event,bundle.report.date);
     this.state.admit(event,bytes);
    }
    this.db.prepare("UPDATE publisher_inbox SET phase='admitted',next_at=0,diagnostic=NULL WHERE source_ts=?").run(row.source_ts);
   }catch(error){
-   if(error.researchPublicationRejection==='publication_requires_six_complete_topics'){
+   if(['publication_requires_six_complete_topics','publication_event_key_write_disabled'].includes(error.researchPublicationRejection)){
     const diagnostic={stage:'intake_file',code:error.researchPublicationRejection,outcome:'not_admitted',...event};
     this.db.prepare("UPDATE publisher_inbox SET phase='fenced',next_at=0,diagnostic=? WHERE source_ts=? AND phase='pending'").run(JSON.stringify(diagnostic),row.source_ts);
     return diagnostic;

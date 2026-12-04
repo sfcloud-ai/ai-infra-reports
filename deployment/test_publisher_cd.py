@@ -964,7 +964,8 @@ class StagingTests(unittest.TestCase):
     def test_work_arriving_during_staging_defers_without_stopping_original(self):
         before, target = "a" * 40, "b" * 40
         with connection(self.root / "handoff.sqlite") as ledger:
-            ledger.execute("CREATE TABLE jobs(phase TEXT)")
+            ledger.execute("CREATE TABLE jobs(phase TEXT,bytes BLOB)")
+        (self.root / "handoff.lock").touch(mode=0o600)
         config = {"control": str(self.root), "state": str(self.root), "base": str(self.root / "base"),
                   "publisher_config": str(self.root / "config.json"), "unit": str(self.root / "unit")}
         (self.root / "active.json").write_text(json.dumps({"commit": before}))
@@ -986,7 +987,8 @@ class StagingTests(unittest.TestCase):
         # 实际 stage 写入每轮私有目录；下一轮重做隔离检查，不复用不完整结果。
         before, target = "a" * 40, "b" * 40
         with connection(self.root / "handoff.sqlite") as ledger:
-            ledger.execute("CREATE TABLE jobs(phase TEXT)")
+            ledger.execute("CREATE TABLE jobs(phase TEXT,bytes BLOB)")
+        (self.root / "handoff.lock").touch(mode=0o600)
         config = {"control": str(self.root), "state": str(self.root), "base": str(self.root / "base"),
                   "publisher_config": str(self.root / "config.json"), "unit": str(self.root / "unit"), "validation_uid": 65534}
         (self.root / "active.json").write_text(json.dumps({"commit": before}))
@@ -1026,6 +1028,10 @@ class UnitTests(unittest.TestCase):
         for line in ("User=publisher", "NoNewPrivileges=true", "ReadWritePaths=/state", "Restart=no"):
             self.assertIn(line + "\n", after)
         self.assertIn("scripts/publisher-service.mjs", after)
+        direct = cd.unit_for(before.replace(" --live", " --live-direct"), Path("/new"), Path("/node"), Path("/private/config.json"))
+        self.assertIn(" --live-direct\n", direct)
+        quoted = cd.unit_for(before.replace(" --live", ' "--live-direct"'), Path("/new"), Path("/node"), Path("/private/config.json"))
+        self.assertEqual(quoted, direct)
         for invalid in (before + "ExecStart=/second\n", before.replace("WorkingDirectory=/old\n", "")):
             with self.assertRaisesRegex(ValueError, "ambiguous"):
                 cd.unit_for(invalid, Path("/new"), Path("/node"), Path("/config"))
@@ -1449,6 +1455,133 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'host_archive_native_claim_conflict'):
             cd.snapshot(self.database)
 
+    def test_staged_source_authority_requires_compatible_candidate_and_rollback(self):
+        self.install()
+        current = 'c' * 40
+        (self.root / 'active.json').write_text(json.dumps({'commit': current}))
+        (self.root / 'handoff.lock').touch(mode=0o600)
+        config, operation = self.config()
+        config = {**config, 'control': str(self.root), 'base': str(self.root)}
+        rollback = self.root / 'releases' / current
+        with connection(self.database) as database:
+            database.execute("INSERT INTO research_control_commands VALUES(?,?,?,?,?)",
+                             ('fixture', 'morning-20261124-r1', 'hash', b'{}',
+                              '{"status":"source_dispatch_prepared","command_transport":"t4_direct_control_v1"}'))
+            self.assertFalse(cd.direct_dispatch_runtime_required(database))
+            self.assertTrue(cd.direct_source_dispatch_runtime_required(database))
+        expected = cd.snapshot(self.database)
+        failure = cd.CommandFailure(1, b'Error: direct_research_requires_compatible_release')
+
+        def old_runtime(config, release, argv, **kwargs):
+            self.assertIn(cd.DIRECT_SOURCE_DISPATCH_CAPABILITY, argv[-1])
+            raise failure
+
+        with patch.object(cd, 'container', side_effect=old_runtime), \
+                patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(os, 'chown', create=True):
+            with self.assertRaises(cd.CommandFailure):
+                cd.compatibility(config, self.root, operation, expected)
+        with patch.object(cd, 'health', return_value=True), \
+                patch.object(cd, 'select_candidate', return_value={'commit': 'd' * 40}), \
+                patch.object(cd, 'container', side_effect=old_runtime) as capability, \
+                patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(cd, 'stage') as stage:
+            with self.assertRaisesRegex(cd.Deferred, 'direct_research_requires_manual_cutover'):
+                cd.tick(config)
+            self.assertEqual(capability.call_args.args[1], rollback)
+            stage.assert_not_called()
+        self.assertEqual(cd.snapshot(self.database), expected)
+
+    def test_dotted_report_history_requires_compatible_candidate_and_rollback(self):
+        self.install()
+        current = "c" * 40
+        config, operation = self.config()
+        config = {**config, "control": str(self.root), "base": str(self.root)}
+        (self.root / "active.json").write_text(json.dumps({"commit": current}))
+        (self.root / "handoff.lock").touch(mode=0o600)
+        report = {"entries": [{"id": "suga", "event_key": "arxiv-2612.06289v1-suga"}]}
+        entry = dict(path="reports/2026-11-24/report.json",
+                     base64=base64.b64encode(json.dumps(report).encode()).decode())
+        bundle = json.dumps({"files": [entry]}).encode()
+        with connection(self.database) as database:
+            database.execute("INSERT INTO jobs(id,phase,bytes) VALUES(?,'receipt_sent',?)",
+                             ("morning-20261124-r1", bundle))
+        expected = cd.snapshot(self.database)
+        failure = cd.CommandFailure(1, b"Error: report_event_keys_require_compatible_release")
+
+        def previous_reader(config, release, argv, **kwargs):
+            self.assertIn(cd.REPORT_EVENT_KEY_CAPABILITY, argv[-1])
+            raise failure
+
+        with patch.object(cd, "container", side_effect=previous_reader), \
+                patch.object(cd, "legacy_dependency_mount", return_value=[]), patch.object(os, "chown", create=True):
+            with self.assertRaises(cd.CommandFailure):
+                cd.compatibility(config, self.root, operation, expected)
+        with patch.object(cd, "health", return_value=True), \
+                patch.object(cd, "select_candidate", return_value={"commit": "d" * 40}), \
+                patch.object(cd, "container", side_effect=previous_reader) as capability, \
+                patch.object(cd, "legacy_dependency_mount", return_value=[]), patch.object(cd, "stage") as stage:
+            with self.assertRaisesRegex(cd.Deferred, "report_event_keys_require_manual_cutover"):
+                cd.tick(config)
+            self.assertEqual(capability.call_args.args[1], self.root / "releases" / current)
+            stage.assert_not_called()
+        self.assertEqual(cd.snapshot(self.database), expected)
+
+    def test_dotted_report_arriving_during_stage_does_not_stop_original(self):
+        self.assert_dotted_cutover_defers(publish_during_stage=True)
+
+    def test_dotted_writer_requires_compatible_rollback_before_start(self):
+        self.assert_dotted_cutover_defers(publish_during_stage=False)
+
+    def assert_dotted_cutover_defers(self, *, publish_during_stage):
+        import fcntl
+        self.install()
+        current = "c" * 40
+        config, _ = self.config()
+        unit = self.root / "publisher.service"
+        unit.write_text("original")
+        config = {**config, "control": str(self.root), "base": str(self.root),
+                  "unit": str(unit), "node": str(self.root / "node")}
+        (self.root / "active.json").write_text(json.dumps({"commit": current}))
+        lock = self.root / "handoff.lock"
+        lock.touch(mode=0o600)
+        original = self.root / "releases" / current
+        original.mkdir(parents=True)
+        report = {"entries": [{"id": "suga", "event_key": "arxiv-2612.06289v1-suga"}]}
+        entry = {"path": "reports/2026-11-24/report.json",
+                 "base64": base64.b64encode(json.dumps(report).encode()).decode()}
+        bundle = json.dumps({"files": [entry]}).encode()
+
+        def stage_candidate(*args):
+            if publish_during_stage:
+                with connection(self.database) as database:
+                    database.execute("INSERT INTO jobs(id,phase,bytes) VALUES(?,'receipt_sent',?)",
+                                     ("morning-20261124-r1", bundle))
+            return {"report_event_key_version": None if publish_during_stage else 1,
+                    "unit_sha256": cd.digest(unit),
+                    "config_sha256": cd.digest(Path(config["publisher_config"]))}
+
+        def legacy_reader(config, release, argv, **kwargs):
+            self.assertEqual(release, original)
+            self.assertIn(cd.REPORT_EVENT_KEY_CAPABILITY, argv[-1])
+            with lock.open("rb") as worker:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise cd.CommandFailure(1, b"Error: report_event_keys_require_compatible_release")
+
+        properties = {"ActiveState": "active", "MainPID": "77", "WorkingDirectory": str(original)}
+        with patch.object(cd, "health", return_value=True), \
+                patch.object(cd, "select_candidate", return_value={"commit": "d" * 40}), \
+                patch.object(cd, "stage", side_effect=stage_candidate), \
+                patch.object(cd, "properties", return_value=properties), \
+                patch.object(cd, "verify_unit_binding"), \
+                patch.object(cd, "unit_for", return_value="candidate"), \
+                patch.object(cd, "legacy_dependency_mount", return_value=[]), \
+                patch.object(cd, "container", side_effect=legacy_reader), patch.object(cd, "run") as run:
+            with self.assertRaisesRegex(cd.Deferred, "report_event_keys_require_manual_cutover"):
+                cd.tick(config)
+            run.assert_not_called()
+        self.assertFalse((self.root / "pending.json").exists())
+        self.assertEqual(unit.read_text(), "original")
+
     def test_host_archive_requires_the_original_sqlite_guard_on_candidate_and_rollback(self):
         self.install()
         command = 'd1111111-1111-4111-8111-111111111111'
@@ -1489,6 +1622,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             database.execute("DELETE FROM research_control_ops WHERE operation_id='op-native'")
         current = 'c' * 40
         (self.root/'active.json').write_text(json.dumps({'commit': current}))
+        (self.root / 'handoff.lock').touch(mode=0o600)
         live_config = {**config, 'control': str(self.root), 'base': str(self.root)}
         with patch.object(cd, 'health', return_value=True), patch.object(cd, 'select_candidate', return_value={'commit':'d'*40}), \
                 patch.object(cd, 'compatibility') as probe, patch.object(cd, 'container') as capability, \
@@ -1615,3 +1749,96 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.name == "posix", "Linux atomic file flags")
+class DirectActiveLedgerTests(unittest.TestCase):
+    def test_rejected_direct_command_requires_compatible_reader(self):
+        with connection(":memory:") as db:
+            db.execute("CREATE TABLE research_control_commands(result TEXT)")
+            db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps({"status": "rejected"}),))
+            self.assertFalse(cd.direct_research_runtime_required(db))
+            db.execute("INSERT INTO research_control_commands VALUES (?)",
+                       (json.dumps({"status": "rejected", "command_transport": "t4_direct_control_v1"}),))
+            self.assertTrue(cd.direct_research_runtime_required(db))
+
+    def test_staged_source_compatibility_follows_only_retained_protocol_evidence(self):
+        with connection(":memory:") as db:
+            self.assertFalse(cd.direct_source_dispatch_runtime_required(db))
+            db.execute("CREATE TABLE research_control_commands(result TEXT)")
+            for receipt, needed in (
+                ({"status": "dispatch_consumed", "kind": "model"}, False),
+                ({"status": "committed", "direct_grant": {"transport": "t4_direct_control_v1"}}, False),
+                ({"status": "committed", "direct_grant": {"source_dispatch_version": 1}}, True),
+                ({"status": "source_dispatch_prepared"}, True),
+                ({"status": "source_dispatch_expired"}, True),
+                ({"status": "dispatch_consumed", "source_start_command_id": "fixture"}, True),
+            ):
+                with self.subTest(receipt=receipt):
+                    db.execute("DELETE FROM research_control_commands")
+                    db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps(receipt),))
+                    self.assertEqual(cd.direct_source_dispatch_runtime_required(db), needed)
+
+    def test_dotted_event_key_guard_requires_durable_publication_evidence(self):
+        def packet(key):
+            report = {"entries": [{"id": "suga", "event_key": key}]}
+            entry = {"path": "reports/2026-12-04/report.json",
+                     "base64": base64.b64encode(json.dumps(report).encode()).decode()}
+            return json.dumps({"files": [entry]}).encode()
+
+        with connection(":memory:") as db:
+            self.assertFalse(cd.report_event_key_runtime_required(db))
+            db.execute("CREATE TABLE jobs(bytes BLOB)")
+            db.execute("INSERT INTO jobs VALUES(?)", (packet("arxiv-2612-06289v1-suga"),))
+            self.assertFalse(cd.report_event_key_runtime_required(db))
+            db.execute("CREATE TABLE research_archives(request_id TEXT, hash TEXT, bytes BLOB)")
+            db.execute("CREATE TABLE research_page_rounds(run_id TEXT, permit TEXT)")
+            original = packet("arxiv-2612.06289v1-suga")
+            digest = hashlib.sha256(original).hexdigest()
+            wrapped = json.dumps({"files": [{"sha256": digest,
+                "content_base64": base64.b64encode(original).decode()}]}).encode()
+            archive_hash = hashlib.sha256(wrapped).hexdigest()
+            db.execute("INSERT INTO research_archives VALUES('fixture',?,?)", (archive_hash, wrapped))
+            self.assertFalse(cd.report_event_key_runtime_required(db))
+            permit = {"archive_sha256": archive_hash, "bundle_sha256": digest}
+            db.execute("INSERT INTO research_page_rounds VALUES('other',?)", (json.dumps(permit),))
+            self.assertFalse(cd.report_event_key_runtime_required(db))
+            db.execute("INSERT INTO research_page_rounds VALUES('fixture',?)", (json.dumps(permit),))
+            self.assertTrue(cd.report_event_key_runtime_required(db))
+            db.execute("DELETE FROM research_page_rounds")
+            db.execute("INSERT INTO jobs VALUES(?)", (original,))
+            self.assertTrue(cd.report_event_key_runtime_required(db))
+
+    def test_direct_revision_reader_guard_only_follows_a_retained_revision(self):
+        with connection(":memory:") as db:
+            self.assertFalse(cd.direct_revision_runtime_required(db))
+            db.execute("CREATE TABLE jobs(source_ts TEXT)")
+            db.execute("INSERT INTO jobs VALUES ('t4-direct-submit:original')")
+            self.assertFalse(cd.direct_revision_runtime_required(db))
+            db.execute("CREATE TABLE research_direct_archive_runs(request_id TEXT PRIMARY KEY NOT NULL)")
+            self.assertFalse(cd.direct_revision_runtime_required(db))
+            db.execute("INSERT INTO jobs VALUES ('t4-direct-revise:correction')")
+            self.assertTrue(cd.direct_revision_runtime_required(db))
+
+    def test_only_active_ledger_failure_blocks_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "active-ledger-blocked.json"
+            state = root / "state"
+            state.mkdir(mode=0o700)
+            (state / "handoff.lock").touch(mode=0o600)
+            db = state / "fixture.sqlite"
+            worker_marker = state / "active-ledger-blocked.json"
+            with patch.object(cd, "snapshot", side_effect=cd.Deferred("in_flight")):
+                with self.assertRaises(cd.Deferred):
+                    cd.validate_active_ledger(root, db, "a" * 40)
+            self.assertFalse(marker.exists())
+            with patch.object(cd, "snapshot", side_effect=ValueError("ledger_integrity")):
+                with self.assertRaisesRegex(ValueError, "ledger_integrity"):
+                    cd.validate_active_ledger(root, db, "a" * 40)
+            self.assertEqual(json.loads(marker.read_text()), {"commit": "a" * 40})
+            self.assertEqual(json.loads(worker_marker.read_text()), {"commit": "a" * 40})
+            with patch.object(cd, "snapshot", return_value=None):
+                cd.validate_active_ledger(root, db, "a" * 40, settled=False)
+            self.assertFalse(marker.exists())
+            self.assertFalse(worker_marker.exists())

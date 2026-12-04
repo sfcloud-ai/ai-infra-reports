@@ -1,3 +1,4 @@
+import {validStageSources} from './research-stage-input.mjs';
 import {isReportPart,partScope,reportParts,REPORT_SPLIT_THRESHOLD,REPORT_PART_SCHEMA} from './report-bundle-parts.mjs';
 import {researchMicros,receiptMicros} from './research-time.mjs';
 import {applyArchiveRecovery,readArchiveRecovery,recoveryForOperation,ARCHIVE_RECOVERY_TRANSPORT,assertArchiveRecoveryFence,ARCHIVE_RECOVERY_SCHEMA} from './research-archive-recovery.mjs';
@@ -11,8 +12,8 @@ import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget,continuat
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
-import {canonicalRequestDate,reportDate,requireThat,decodeBundle} from './report-handoff.mjs';
-import {assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
+import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
+import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';
@@ -25,6 +26,8 @@ export const LAYERED_RESEARCH_BUDGET_VERSION=1;
 export const MODEL_CONTINUATION_VERSION=1;
 export const SETTLED_RESEARCH_INPUT_VERSION=1;
 export const CANCELLATION_PAGE_VERSION=1;
+export const DIRECT_DISPATCH_VERSION=1;
+export const DIRECT_SOURCE_DISPATCH_VERSION=1;
 export const CANCELLATION_SETTLEMENT_VERSION=1;
 export const ARCHIVE_FOLLOWUP_VERSION=1;
 export const HOST_ARCHIVE_RECEIPT_VERSION=1;
@@ -193,6 +196,55 @@ function modelContinuationPublicationBound(db,run,args,metadata,cache,page){
   need(actual.length===retained.length&&actual.every(op=>op.phase==='acknowledged'&&retained.filter(attempt=>matches(attempt,op)&&(!JSON.parse(op.input)?.previous_operation_id||attempt.checkpoint_sha256===JSON.parse(op.input).checkpoint_file_sha256)).length===1),'publication_model_continuation_binding');
  }
 }
+export function verifyPublicationTimingSubtotals(db,run,audit,metadata,cache,page){
+ const sources=(metadata?.sources??[]).filter(source=>typeof source.elapsed_seconds==='number'&&
+  source.attempt_records?.some(attempt=>attempt.elapsed_seconds===null));
+ const proof=audit.retained_timing_compatibility, code='publication_retained_timing_binding';
+ if(!sources.length){need(proof===undefined,code);return;}
+ need(!page&&directResearchArchiveRun(db,run.request_id)&&
+  proof?.schema_version==='settled_timing_subtotal_v1'&&Array.isArray(proof.sources)&&proof.sources.length===sources.length&&
+  Array.isArray(metadata.model_calls)&&metadata.model_calls.every(call=>call&&Array.isArray(call.attempt_records)),code);
+ const ops=db.prepare("SELECT * FROM research_control_ops WHERE request_id=? AND phase='acknowledged'").all(run.request_id);
+ const research=ops.find(op=>op.kind==='model'&&op.operation_key==='research'&&
+  op.result_archive===proof.research_archive_sha256&&op.result_file===proof.research_result_sha256);
+ const publishedResearch=metadata.model_calls?.find(call=>call.stage==='research')?.attempt_records?.at(-1);
+ need(research&&publishedResearch?.result_sha256===research.result_file&&
+  publishedResearch.input_sha256===research.input_hash&&publishedResearch.elapsed_seconds===research.elapsed_seconds&&
+  classifiedResult(db,run,research,cache)?.outcome==='success',code);
+ const files=commandArchive(db,run.request_id,research.result_archive,cache).byHash;
+ let result,findings;
+ try{
+  result=JSON.parse(files.get(research.result_file).data);
+  findings=JSON.parse(files.get(proof.findings_sha256).data);
+ }catch{refuse(code);}
+ need(result.output_sha256===proof.findings_sha256&&Array.isArray(findings?.sources),code);
+ for(const source of sources){
+  const current=proof.sources.filter(item=>item?.source_id===source.id);
+  need(current.length===1&&findings.sources.filter(original=>isDeepStrictEqual(original,source)).length===1,code);
+  const subtotal=current[0], missing=source.attempt_records.filter(attempt=>attempt.elapsed_seconds===null);
+  need(subtotal.total_elapsed_seconds===null&&subtotal.measured_subtotal_seconds===source.elapsed_seconds&&
+   Array.isArray(subtotal.retained_reservations)&&subtotal.retained_reservations.length===missing.length,code);
+  const input=researchSourceIdentity({method:'GET',url:source.url}).hash;
+  for(const attempt of missing){
+   const matches=subtotal.retained_reservations.filter(item=>item?.operation_id===attempt.operation_id);
+   const op=ops.find(item=>item.operation_id===attempt.operation_id);
+   need(matches.length===1&&op?.kind==='source'&&op.input_hash===input&&attempt.status==='not_dispatched'&&
+    op.elapsed_seconds===null&&op.reserved_seconds>0&&op.reserved_seconds===attempt.reserved_seconds&&
+    matches[0].reserved_seconds===op.reserved_seconds&&matches[0].archive_sha256===op.result_archive&&
+    matches[0].result_sha256===op.result_file&&attempt.not_dispatched_evidence_sha256===op.result_file&&
+    classifiedResult(db,run,op,cache)?.outcome==='not_dispatched',code);
+  }
+  const measured=source.attempt_records.filter(attempt=>attempt.elapsed_seconds!==null);
+  const accounted=ops.filter(op=>op.kind==='source'&&op.input_hash===input&&op.elapsed_seconds!==null);
+  need(measured.length>0&&measured.length===accounted.length&&measured.every(attempt=>{
+   const outcome=attempt.status==='ok'?'success':['failed','timeout'].includes(attempt.status)?'failed':null;
+   const index=accounted.findIndex(op=>outcome&&op.elapsed_seconds===attempt.elapsed_seconds&&
+    op.reserved_seconds===attempt.reserved_seconds&&classifiedResult(db,run,op,cache)?.outcome===outcome);
+   if(index<0)return false;
+   accounted.splice(index,1);return true;
+  }),code);
+ }
+}
 function publicationEvidence(db,run,plan,args,now,cache,page=false){
  const {bundle,audit,metadata}=readPublicationBytes(db,run,args,cache);
  const pageBinding=page?pagePublicationBinding(db,run,bundle):null;
@@ -212,6 +264,10 @@ function publicationEvidence(db,run,plan,args,now,cache,page=false){
  const reportFiles=bundle.files.filter(f=>f.path.endsWith('/report.json'));
  let publicationReport;try{publicationReport=JSON.parse(Buffer.from(reportFiles[0].base64,'base64'));}catch{refuse('publication_json');}
  need(completeEditionSnapshot(publicationReport,run.report_date),'publication_requires_six_complete_topics');
+ try{requireReportEventKeyIntake(publicationReport);}catch(error){
+  if(error.researchPublicationRejection)refuse(error.researchPublicationRejection);
+  throw error;
+ }
  if(publicationReport.schema_version==='1.2'){
   need(pageAuthorityInstalled(db),'publication_page_authority_required');
   const prefix=`reports/${run.report_date}/`;
@@ -263,6 +319,7 @@ function publicationEvidence(db,run,plan,args,now,cache,page=false){
   }
  }
  need(retained.size===cancelled.size,'publication_cancellation_binding');
+ verifyPublicationTimingSubtotals(db,run,audit,metadata,cache,page);
  return {...pageBinding,...(retained.size?{cancellation_page_version:CANCELLATION_PAGE_VERSION}:{})};
 }
 export function researchSourceIdentity(input){
@@ -277,6 +334,7 @@ export function permittedReportBytes(db,runId,permit){
  need(file,'publication_bytes_missing');return file.data;
 }
 function nativeScope(db,run,input){
+ need(!directResearchArchiveRun(db,run.request_id),'archive_transport_mismatch');
  if(input.permit_id!==null){
   const permit=publicationPermit(db,run,input.permit_id);
   need(permit&&input.permit_id===permit.permit_id&&input.archive_sha256===permit.archive_sha256,'native_permit_binding');
@@ -378,17 +436,50 @@ function classifyStoredResult(db,run,op,cache){
   const observation=decoded.byHash.get(result.observation_sha256);if(!observation)return null;
   let local;try{local=JSON.parse(observation.data);}catch{return null;}
   if(!local||typeof local!=='object'||Array.isArray(local)||local.artifact_kind!=='local_dispatch_observation_not_settlement'||local.request_id!==run.request_id||local.status!=='not_dispatched_grant_expired'||local.dispatch_started!==false||local.source_requests!==0||!Array.isArray(local.operation_ids)||!local.operation_ids.includes(op.operation_id)||local.command_id!==result.grant_command_id||local.receipt_ts!==result.grant_receipt_ts)return null;
-  const event=db.prepare('SELECT * FROM research_control_events WHERE command_id=? AND reply_ts=?').get(result.grant_command_id,result.grant_receipt_ts);
-  if(!event||event.phase!=='sent'||!event.reply_text)return null;
-  let grant;try{grant=JSON.parse(event.reply_text.slice('!ai-research control-receipt '.length));}catch{return null;}
+  let grant,receiptBytes;
+  if(result.grant_transport==='t4_direct_control_v1'){
+   if(!directResearchArchiveRun(db,run.request_id)||directDispatchRecorded(db,op.operation_id)||!string(result.grant_receipt_sha256,HASH))return null;
+   const prepared=directSourcePreparation(db,op.operation_id);
+   if(prepared||Object.hasOwn(local,'source_preparation')){
+    const proof=local.source_preparation;
+    if(prepared?.request_id!==run.request_id||proof?.status!=='source_dispatch_prepared'||
+     proof.operation_id!==op.operation_id||proof.command_id!==result.grant_command_id||
+     proof.receipt_hash!==result.grant_receipt_sha256||!isDeepStrictEqual(JSON.parse(prepared.result),proof))return null;
+   }
+   const original=db.prepare('SELECT result FROM research_control_commands WHERE command_id=? AND request_id=?').get(result.grant_command_id,run.request_id);
+   try{grant=JSON.parse(original?.result);}catch{return null;}
+   if(grant?.direct_grant?.transport!==result.grant_transport||grant.direct_grant.issued_at!==result.grant_receipt_ts)return null;
+   if(prepared&&grant.direct_grant.source_dispatch_version===DIRECT_SOURCE_DISPATCH_VERSION){
+    const expiry=directSourceExpiry(db,op.operation_id);
+    const proof=local.source_expiry;
+    if(expiry?.request_id!==run.request_id||!proof||
+     !isDeepStrictEqual(JSON.parse(expiry.result),proof)||
+     researchMicros(local.observed_at)!==BigInt(proof.confirmed_at_ms)*1000n||
+     typeof local.local_stop_at!=='string'||researchMicros(local.local_stop_at)===null)return null;
+   }
+   receiptBytes=JSON.stringify({type:'control_observed',result:grant})+'\n';
+  }else{
+   if(result.grant_transport!==undefined)return null;
+   const event=db.prepare('SELECT * FROM research_control_events WHERE command_id=? AND reply_ts=?').get(result.grant_command_id,result.grant_receipt_ts);
+   if(!event||event.phase!=='sent'||!event.reply_text)return null;
+   try{grant=JSON.parse(event.reply_text.slice('!ai-research control-receipt '.length));}catch{return null;}
+   receiptBytes=event.reply_text;
+  }
   if(grant.request_id!==run.request_id||grant.command_id!==result.grant_command_id||grant.dispatch_granted!==true||grant.replayed||grant.grant_expired||!grant.operations?.some(item=>item.operation_id===op.operation_id&&item.input_sha256===op.input_hash))return null;
   if(typeof local.observed_at!=='string'||!Number.isFinite(grant.run?.lease_until))return null;
-  const observed=researchMicros(local.observed_at),received=receiptMicros(event.reply_ts);
+  const observed=researchMicros(local.observed_at),received=receiptMicros(result.grant_receipt_ts);
   if(observed===null||received===null||!Number.isSafeInteger(grant.run.lease_until))return null;
-  const lease=BigInt(grant.run.lease_until)*1000n,expiry=lease<received+60000000n?lease:received+60000000n;
+  const lease=BigInt(grant.run.lease_until)*1000n;
+  let expiry=lease<received+60000000n?lease:received+60000000n;
+  const directDeadline=grant.direct_grant?.dispatch_deadline_ms;
+  if(directDeadline!==undefined){
+   if(!Number.isSafeInteger(directDeadline))return null;
+   const deadline=BigInt(directDeadline)*1000n;
+   if(deadline<expiry)expiry=deadline;
+  }
   if(observed<expiry||observed<received)return null;
   if(result.grant_receipt_sha256!==undefined||observed<received+60000000n){
-   if(!string(result.grant_receipt_sha256,HASH)||decoded.byHash.get(result.grant_receipt_sha256)?.data.toString('utf8')!==event.reply_text)return null;
+   if(!string(result.grant_receipt_sha256,HASH)||decoded.byHash.get(result.grant_receipt_sha256)?.data.toString('utf8')!==receiptBytes)return null;
   }
   return {authenticated:true,outcome:'not_dispatched',archive_sha256:op.result_archive,file_sha256:op.result_file};
  }
@@ -407,8 +498,7 @@ function classifyStoredResult(db,run,op,cache){
 // Previously reserved, late-settled work is intentionally excluded: a late
 // acknowledgement alone cannot prove its raw bytes were absent from the old input.
 function stageInputContents(value,run,key){
- const sourceFields=new Set(['batch','operation_id','input_sha256','url','status','elapsed_seconds','result_file','result_sha256','body_file','body_sha256','source_label']);
- need(value&&value.request_id===run.request_id&&value.stage===key&&Array.isArray(value.sources)&&value.sources.every(source=>source&&typeof source==='object'&&!Array.isArray(source)&&Object.keys(source).every(field=>sourceFields.has(field))&&Object.hasOwn(source,'body_sha256')&&(string(source.body_sha256,HASH)||source.body_sha256===null&&source.body_file==null&&!['ok','success'].includes(source.status))),'model_continuation_stage_input');
+ need(value&&value.request_id===run.request_id&&value.stage===key&&validStageSources(value.sources),'model_continuation_stage_input');
  const researchFields=new Set(['operation_id','input_file','input_sha256','result_file','result_sha256','status','elapsed_seconds','outputs']),outputFields=new Set(['name','path','sha256','bytes']);
  need(value.research===undefined||value.research&&typeof value.research==='object'&&!Array.isArray(value.research)&&Object.keys(value.research).every(field=>researchFields.has(field))&&Object.hasOwn(value.research,'outputs'),'model_continuation_stage_input');
  const outputs=value.research===undefined?[]:value.research.outputs;
@@ -435,10 +525,14 @@ function settledResearchInput(db,document,run,prior,stored){
   const committed=db.prepare('SELECT hash,result FROM research_control_commands WHERE request_id=? AND command_id=?').get(run.request_id,command.command_id);
   const body=row.artifacts['response.body.bin'],rawBody=result.artifacts?.['response.body.bin'];
   let identity;try{identity=researchSourceIdentity({method:'GET',url:row.url}).hash;}catch{}
-  check(!seen.has(row.operation_id)&&result.request_id===run.request_id&&
-   ['operation_id','source_id','url','input_sha256','status','elapsed_seconds'].every(key=>Object.hasOwn(row,key)&&row[key]===result[key])&&
-   ['ok','failed'].includes(row.status)&&Number.isFinite(row.elapsed_seconds)&&row.elapsed_seconds>=0&&
-   typeof row.source_id==='string'&&row.source_id.length>0&&string(row.input_sha256,HASH)&&row.input_sha256===identity&&
+  // Direct GET has no display label; its settled operation and bytes bind the source.
+  const direct=result.transport==='node_https_v1'&&!Object.hasOwn(result,'source_id');
+  const labelMatches=direct?!Object.hasOwn(row,'source_id'):
+   typeof row.source_id==='string'&&row.source_id.length>0&&row.source_id===result.source_id;
+  check(!seen.has(row.operation_id)&&result.request_id===run.request_id&&labelMatches&&
+   ['operation_id','url','input_sha256','status','elapsed_seconds'].every(key=>Object.hasOwn(row,key)&&row[key]===result[key])&&
+   (['ok','failed'].includes(row.status)||direct&&row.status==='timeout')&&Number.isFinite(row.elapsed_seconds)&&row.elapsed_seconds>=0&&
+   string(row.input_sha256,HASH)&&row.input_sha256===identity&&
    body&&rawBody&&string(body.sha256,HASH)&&body.sha256===rawBody.sha256&&body.sha256===result.content_sha256&&
    Number.isSafeInteger(body.bytes)&&body.bytes>=(row.status==='ok'?1:0)&&body.bytes===rawBody.bytes&&
    command.action==='settle'&&command.request_id===run.request_id&&args?.operation_id===row.operation_id&&
@@ -538,13 +632,16 @@ function prepublicationModelContinuation(db,run,op,prior,cache){
   const evidenceArchive=commandArchive(db,run.request_id,evidence.result_archive,cache);
   let result;try{result=JSON.parse(evidenceArchive.byHash.get(evidence.result_file).data);}catch{refuse('model_continuation_evidence_json');}
   need(result.input_sha256===evidence.input_hash&&(evidence.kind==='source'||result.stage==='research'),'model_continuation_evidence_binding');
+  const exitCode=result.transport==='node_https_v1'?result.transport_exit_code:result.curl_exit_code;
   if(failedContext){
    const body=evidenceArchive.byHash.get(result.content_sha256)?.data;
-   need(result.status==='failed'&&result.dispatch_started===true&&result.attempts_in_this_operation===1&&
-    typeof result.error==='string'&&result.error.trim()&&Number.isInteger(result.curl_exit_code)&&
-    (result.curl_exit_code!==0||Number.isInteger(result.http_status)&&!integer(result.http_status,200,299))&&
+   need((result.status==='failed'||result.transport==='node_https_v1'&&result.status==='timeout'&&exitCode!==0)&&result.dispatch_started===true&&result.attempts_in_this_operation===1&&
+    typeof result.error==='string'&&result.error.trim()&&Number.isInteger(exitCode)&&
+    (exitCode!==0||Number.isInteger(result.http_status)&&!integer(result.http_status,200,299))&&
     string(result.content_sha256,HASH)&&(body||result.content_sha256===digest(Buffer.alloc(0))),'model_continuation_failed_context');
-  }else if(evidence.kind==='source')need(['ok','success'].includes(result.status)&&result.response_complete===true&&result.curl_exit_code===0&&result.error===''&&integer(result.http_status,200,299)&&string(result.content_sha256,HASH)&&nonblank(evidenceArchive.byHash.get(result.content_sha256)?.data),'model_continuation_source_content');
+  }else if(evidence.kind==='source')need(['ok','success'].includes(result.status)&&result.response_complete===true&&
+   exitCode===0&&
+   result.error===''&&integer(result.http_status,200,299)&&string(result.content_sha256,HASH)&&nonblank(evidenceArchive.byHash.get(result.content_sha256)?.data),'model_continuation_source_content');
   const contents=[];
   if(evidence.kind==='source')contents.push(result.content_sha256);
   else {
@@ -557,7 +654,7 @@ function prepublicationModelContinuation(db,run,op,prior,cache){
    const matches=payload.sources.filter(source=>source.operation_id===evidence.operation_id);
    need(matches.length===1&&matches[0].result_sha256===evidence.result_file&&matches[0].body_sha256===result.content_sha256,'model_continuation_payload_source');
    const match=matches[0];let identity=null;
-   need(!failedContext||match.status==='failed','model_continuation_failed_context');
+   need(!failedContext||match.status===result.status,'model_continuation_failed_context');
    if(match.url!==undefined){try{identity=researchSourceIdentity({method:'GET',url:match.url}).hash;}catch{refuse('model_continuation_payload_source');}}
    need((match.url===undefined||identity===evidence.input_hash)&&(match.input_sha256===undefined||match.input_sha256===evidence.input_hash)&&(match.status===undefined||match.status===result.status)&&(match.elapsed_seconds===undefined||match.elapsed_seconds===result.elapsed_seconds),'model_continuation_payload_source');
   }else {
@@ -623,7 +720,7 @@ export function researchOperationDispatchValid(db,run,op,now){
 function view(run){return run?{request_id:run.request_id,report_date:run.report_date,owner_id:run.owner_id,epoch:run.epoch,revision:run.revision,lease_until:run.lease_until,started_at:run.started_at,charged_seconds:run.charged_seconds,plan_hash:run.plan_hash,inputs_hash:run.inputs_hash,checkpoint_hash:run.checkpoint_hash,permit:run.permit?JSON.parse(run.permit):null}:null;}
 const load=(db,id)=>db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id);
 function owner(run,c,now){need(run,'run_not_found');need(run.owner_id===c.owner_id&&run.epoch===c.epoch,'owner_fenced');need(run.revision===c.expected_revision,'revision_conflict');need(run.lease_until>now,'lease_expired');}
-function apply(db,c,now,config,commandHash){
+function apply(db,c,now,config,commandHash,direct=false){
  const cache=commandCache();
  let run=load(db,c.request_id);
  if(c.action==='status_part'){
@@ -672,9 +769,7 @@ function apply(db,c,now,config,commandHash){
  }
  if(c.action==='receipt'){
   need(exact(c.args,'command_id')&&string(c.args.command_id,UUID),'receipt_identity');
-  const prior=db.prepare('SELECT hash,result,bytes FROM research_control_commands WHERE request_id=? AND command_id=?').get(c.request_id,c.args.command_id);
-  need(!prior||!['status','status_part','upload_status','receipt','archive_recovery_status'].includes(JSON.parse(Buffer.from(prior.bytes)).action),'receipt_requires_mutation');
-  return {status:prior?'observed':'not_found',original_command_id:c.args.command_id,original_hash:prior?.hash??null,original_result:prior?{...JSON.parse(prior.result),dispatch_granted:false}:null};
+  return researchCommandReceipt(db,c.request_id,c.args.command_id);
  }
  if(c.action==='claim'){
   need(exact(c.args,'plan_base64'),'claim_fields');const plan=decodeResearchPlan(c.args.plan_base64,c.request_id);
@@ -825,6 +920,20 @@ function apply(db,c,now,config,commandHash){
     need(c.args.native_result===null,'research_result_kind');need(archive(db,c.request_id,c.args.archive_sha256).some(f=>f.sha256===c.args.file_sha256),'result_bytes_missing');
     const stored=commandArchive(db,run.request_id,c.args.archive_sha256,cache),file=stored?.byHash.get(c.args.file_sha256);
     let candidate;try{candidate=JSON.parse(file.data);}catch{}
+    if(op.kind==='source'&&candidate?.status!=='not_dispatched'&&
+       directSourcePreparation(db,op.operation_id)?.request_id===run.request_id){
+     const start=db.prepare('SELECT bytes FROM research_control_commands WHERE command_id=? AND request_id=?').get(sourceStartId(op.operation_id),run.request_id);
+     need(start&&JSON.parse(Buffer.from(start.bytes)).action==='direct_source_start'&&
+      candidate?.transport==='node_https_v1'&&candidate.dispatch_started===true&&candidate.attempts_in_this_operation===1&&
+      candidate.request_id===run.request_id&&candidate.operation_id===op.operation_id&&candidate.input_sha256===op.input_hash&&
+      elapsed!==null&&candidate.elapsed_seconds===elapsed&&['ok','failed','timeout'].includes(candidate.status)&&
+      researchSourceIdentity({method:'GET',url:candidate.url}).hash===op.input_hash,'direct_source_result_binding');
+     for(const name of ['response.body.bin','response.headers.bin']){
+      const descriptor=candidate.artifacts?.[name],body=stored.byHash.get(descriptor?.sha256)?.data;
+      need(body&&body.length===descriptor.bytes&&(name!=='response.body.bin'||candidate.content_sha256===descriptor.sha256),
+       'direct_source_result_artifact');
+     }
+    }
     if(boundPdf)need(stored.files.some(f=>f.path===followupPath(op.operation_id)),'edition_migration_pdf_settlement');
     const hasFollowup=stored.files.some(f=>f.path===followupPath(op.operation_id));
     if(op.kind==='source'&&!boundPdf&&requiresEditionMigration(plan)){
@@ -879,21 +988,142 @@ function apply(db,c,now,config,commandHash){
  }
  const lease=run.owner_id===c.owner_id&&run.epoch===c.epoch&&run.lease_until>now?now+LEASE_MS:run.lease_until;
  db.prepare('UPDATE research_control_runs SET revision=revision+1,lease_until=? WHERE request_id=?').run(lease,c.request_id);
- return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};
+ const directGrant=direct&&grants.length?{
+  transport:'t4_direct_control_v1',issued_at:(now/1000).toFixed(6),
+  ...(grants.some(op=>op.kind==='source')?{source_dispatch_version:DIRECT_SOURCE_DISPATCH_VERSION}:{}),
+  dispatch_deadline_ms:grants.some(op=>op.kind!=='native')?(budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000):lease
+ }:null;
+ return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,...(directGrant?{direct_grant:directGrant}:{}),...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};
 }
-export function executeResearchControl(db,config,bytes,now=Date.now(),{onResult=()=>{},publicationCheck=null}={}){
+const DIRECT_CONTROL=Symbol('authenticated host control');
+export function researchCommandReceipt(db,id,commandId){
+ need(/^morning-\d{8}-r1$/.test(id)&&string(commandId,UUID),'receipt_identity');
+ const prior=db.prepare('SELECT hash,result,bytes FROM research_control_commands WHERE request_id=? AND command_id=?').get(id,commandId);
+ need(!prior||!['status','status_part','upload_status','receipt','archive_recovery_status'].includes(JSON.parse(Buffer.from(prior.bytes)).action),'receipt_requires_mutation');
+ const original=prior?JSON.parse(prior.result):null;
+ const directGrant=original?.dispatch_granted===true&&original.direct_grant?.transport==='t4_direct_control_v1';
+ return {status:prior?'observed':'not_found',original_command_id:commandId,original_hash:prior?.hash??null,
+  original_result:original?{...original,dispatch_granted:false}:null,
+  ...(directGrant?{original_grant_receipt_sha256:digest(JSON.stringify({type:'control_observed',result:original})+'\n')}:{})};
+}
+function directSourcePreparation(db,operation){
+ const entry=db.prepare('SELECT request_id,bytes,result FROM research_control_commands WHERE command_id=?').get(operation);
+ return entry&&JSON.parse(Buffer.from(entry.bytes)).action==='direct_source_prepare'?entry:null;
+}
+function directDispatchRecorded(db,operation){
+ const recorded=db.prepare('SELECT bytes FROM research_control_commands WHERE command_id=?');
+ const entry=recorded.get(operation);
+ const prepared=entry&&JSON.parse(Buffer.from(entry.bytes)).action==='direct_source_prepare';
+ return !!((entry&&!prepared)||recorded.get(sourceStartId(operation)));
+}
+function directSourceExpiry(db,operation){
+ return db.prepare('SELECT request_id,result FROM research_control_commands WHERE command_id=?')
+  .get(sourceStartId(operation,'expiry'));
+}
+function sourceStartId(operation,stage='start'){
+ const value=digest('direct_source_'+stage+'_v1:'+operation);
+ return value.slice(0,8)+'-'+value.slice(8,12)+'-4'+value.slice(13,16)+'-8'+value.slice(17,20)+'-'+value.slice(20,32);
+}
+export function consumeDirectDispatch(db,config,{id,command_id,operation_id,receipt_hash,operation='dispatch'},now=Date.now()){
+ need(['dispatch','source-prepare','source-start','source-expiry'].includes(operation),'direct_dispatch_action');
+ need(assertResearchControl(db,config)&&directResearchArchiveRun(db,id),'direct_dispatch_scope');
+ need(integer(now,1,Number.MAX_SAFE_INTEGER)&&now>=Number(config.research_control.activation_ts)*1000,'direct_dispatch_clock');
+ need(string(command_id,UUID)&&string(operation_id,UUID)&&string(receipt_hash,HASH),'direct_dispatch_identity');
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const original=db.prepare('SELECT bytes,result FROM research_control_commands WHERE request_id=? AND command_id=?').get(id,command_id);
+  const grant=original&&JSON.parse(original.result);
+  need(grant&&JSON.parse(Buffer.from(original.bytes)).action==='reserve'&&grant.dispatch_granted===true&&
+   grant.direct_grant?.transport==='t4_direct_control_v1'&&
+   digest(JSON.stringify({type:'control_observed',result:grant})+'\n')===receipt_hash,'direct_dispatch_grant');
+  const member=grant.operations.find(o=>o.operation_id===operation_id);
+  const run=load(db,id),op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(id,operation_id);
+  const expiring=operation==='source-expiry';
+  need(member&&run&&op?.phase==='intent'&&['source','model'].includes(op.kind)&&member.kind===op.kind&&
+   member.key===op.operation_key&&member.input_sha256===op.input_hash&&
+   grant.run.owner_id===op.owner_id&&grant.run.epoch===op.epoch&&
+   (expiring||run.owner_id===op.owner_id&&run.epoch===op.epoch),'direct_dispatch_fenced');
+  const issued=Math.round(Number(grant.direct_grant.issued_at)*1000);
+  const grantedExpiry=Math.min(issued+60000,grant.direct_grant.dispatch_deadline_ms,grant.run.lease_until);
+  const executionDeadline=Math.min(grant.direct_grant.dispatch_deadline_ms,grant.run.lease_until,run.lease_until);
+  const preparing=operation==='source-prepare',starting=operation==='source-start';
+  const staged=grant.direct_grant.source_dispatch_version===DIRECT_SOURCE_DISPATCH_VERSION;
+  if(preparing||starting||expiring)need(op.kind==='source','direct_source_dispatch_kind');
+  if(op.kind==='source'&&staged)need(operation!=='dispatch','direct_source_requires_preparation');
+  need(!directDispatchRecorded(db,operation_id),'direct_dispatch_consumed');
+  const startId=sourceStartId(operation_id);
+  const preparation=directSourcePreparation(db,operation_id);
+  const preparationBytes=Buffer.from(JSON.stringify({action:'direct_source_prepare',request_id:id,command_id,operation_id,receipt_hash}));
+  if(starting||expiring||(preparing&&preparation)){
+   need(preparation?.request_id===id&&Buffer.from(preparation.bytes).equals(preparationBytes),'direct_source_preparation_binding');
+  }else need(!preparation,'direct_source_already_prepared');
+  if(expiring){
+   // A subsequent owner may archive the original cancellation. Expiry can
+   // only attest to the bound preparation and cannot grant a new dispatch.
+   need(staged&&now>=issued,'direct_source_expiry_grant');
+   const prior=directSourceExpiry(db,operation_id);
+   let result;
+   if(prior)result=JSON.parse(prior.result);
+   else if(now<grantedExpiry)result={status:'source_preparation_live',retry_after_ms:grantedExpiry-now};
+   else{
+    need(db.prepare('SELECT count(*) n FROM research_control_commands').get().n<100000,'control_capacity');
+    const bytes=Buffer.from(JSON.stringify({action:'direct_source_expiry',request_id:id,command_id,operation_id,receipt_hash}));
+    result={...JSON.parse(preparation.result),status:'source_dispatch_expired',confirmed_at_ms:now};
+    db.prepare('INSERT INTO research_control_commands VALUES(?,?,?,?,?)')
+     .run(sourceStartId(operation_id,'expiry'),id,digest(bytes),bytes,JSON.stringify(result));
+   }
+   db.exec('COMMIT');
+   return result;
+  }
+  need(now>=issued&&now<Math.min(grantedExpiry,executionDeadline)&&
+   researchOperationDispatchValid(db,run,op,now)&&!directSourceExpiry(db,operation_id),'direct_dispatch_expired');
+  if(preparing&&preparation){
+   db.exec('COMMIT');
+   return JSON.parse(preparation.result);
+  }
+  need(db.prepare('SELECT count(*) n FROM research_control_commands').get().n<100000,'control_capacity');
+  const bytes=preparing?preparationBytes:Buffer.from(JSON.stringify({action:starting?'direct_source_start':'direct_dispatch',request_id:id,command_id,operation_id,receipt_hash}));
+  const result={status:preparing?'source_dispatch_prepared':'dispatch_consumed',request_id:id,command_id,operation_id,receipt_hash,
+   kind:op.kind,key:op.operation_key,input_sha256:op.input_hash,input:JSON.parse(op.input),
+   reserved_seconds:op.reserved_seconds,command_transport:'t4_direct_control_v1',
+   ...(preparing||starting?{preparation_command_id:operation_id,source_start_command_id:startId}:{}),
+   ...(starting?{dispatch_committed_at_ms:now,execution_deadline_ms:executionDeadline}:{})};
+  // Preparation occupies the legacy dispatch key, so an older server
+  // also refuses to dispatch a prepared operation after a rollback.
+  db.prepare('INSERT INTO research_control_commands VALUES(?,?,?,?,?)').run(starting?startId:operation_id,id,digest(bytes),bytes,JSON.stringify(result));
+  db.exec('COMMIT');
+  return result;
+ }catch(error){db.exec('ROLLBACK');throw error;}
+}
+export function executeDirectResearchControl(db,config,bytes,now=Date.now(),{publicationCheck=null}={}){
+ return executeResearchControl(db,config,bytes,now,{[DIRECT_CONTROL]:true,publicationCheck});
+}
+export function executeResearchControl(db,config,bytes,now=Date.now(),{onResult=()=>{},publicationCheck=null,[DIRECT_CONTROL]:direct=false}={}){
  need(assertResearchControl(db,config),'authority_disabled');const c=decodeResearchControl(bytes),hash=digest(bytes);
  need(canonicalRequestDate(c.request_id)>=config.research_control.first_report_date,'authority_date');need(integer(now,1,Number.MAX_SAFE_INTEGER),'authority_clock');
  db.exec('BEGIN IMMEDIATE');try{
+  const read=['status','status_part','upload_status','receipt','archive_recovery_status'].includes(c.action);
+  const optedIn=directResearchArchiveRun(db,c.request_id);
+  const knownRun=!!load(db,c.request_id);
+  // Reads can reconcile an old request; control ownership never crosses lanes.
+  if(direct&&!read)need(now>=Number(config.research_control.activation_ts)*1000,'control_activation_not_due');
+  if(!read)need(direct?optedIn||!knownRun&&c.action==='claim':!optedIn,'control_transport_mismatch');
   const prior=db.prepare('SELECT request_id,hash,result FROM research_control_commands WHERE command_id=?').get(c.command_id);
   if(prior){need(prior.hash===hash&&prior.request_id===c.request_id,'command_identity_conflict');const result={...JSON.parse(prior.result),replayed:true,dispatch_granted:false};onResult(result);db.exec('COMMIT');return result;}
+  // Keep direct command history within the existing controlled system's scale.
+  // Exact replays above and independent command receipt reads remain available.
+  if(direct)need(db.prepare('SELECT count(*) n FROM research_control_commands').get().n<100000,'control_capacity');
   let result;db.exec('SAVEPOINT command');
   try{
    need(config.research_control.protocol==='repository_inputs_v1'||['status','status_part','upload_status','receipt'].includes(c.action),'authority_migration_required');
    if(['permit','page_permit'].includes(c.action)){const check=publicationChecks.get(publicationCheck);need(check?.command_hash===hash,'publication_validation_required');need(!check.code,check.code);}
-   result=apply(db,c,now,config,hash);db.exec('RELEASE command');
+   result=apply(db,c,now,config,hash,direct);
+   if(direct&&!optedIn&&result.status==='claimed')
+    selectDirectResearchArchiveInTransaction(db,{request_id:c.request_id,owner_id:c.owner_id,epoch:result.run.epoch},now);
+   db.exec('RELEASE command');
   }catch(e){if(!e.researchControlCode)throw e;db.exec('ROLLBACK TO command; RELEASE command');result={status:'rejected',code:e.researchControlCode,run:view(load(db,c.request_id)),dispatch_granted:false};}
-  result={command_id:c.command_id,command_sha256:hash,request_id:c.request_id,...result};
+  result={command_id:c.command_id,command_sha256:hash,request_id:c.request_id,
+   ...(direct?{command_transport:'t4_direct_control_v1'}:{}),...result};
   need(Buffer.byteLength(JSON.stringify(result))<=16000,'control_result_limit');
   db.prepare('INSERT INTO research_control_commands VALUES(?,?,?,?,?)').run(c.command_id,c.request_id,hash,bytes,JSON.stringify(result));onResult(result);db.exec('COMMIT');return result;
  }catch(e){db.exec('ROLLBACK');throw e;}

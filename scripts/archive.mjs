@@ -14,6 +14,11 @@ const assert = (condition, message) => { if (!condition) fail(message); };
 const object = (v, keys, name) => assert(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).sort().join() === [...keys].sort().join(), name + ": unexpected fields");
 const str = (s, max=1000) => typeof s === "string" && s.length > 0 && Buffer.byteLength(s) <= max && !/[\x00-\x1f\x7f<>]/.test(s);
 const id = s => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(s);
+export const REPORT_EVENT_KEY_VERSION = 1;
+// Event keys are evidence identities, never route or file names. Keep the
+// original arXiv identifier, including its decimal separator.
+const eventKey = s => id(s) || typeof s === "string" && s.length <= 80 &&
+  /^arxiv-[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?(?:-[a-z0-9]+)*$(?![\s\S])/.test(s);
 const sha = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 export function publicURL(value) {
   assert(str(value,2048), "invalid URL");
@@ -107,7 +112,7 @@ export function validateArchive(files, {checkIndex=true}={}) {
     const localIds=new Set();
     for(const e of r.entries) {
       object(e,["id","event_key","title","summary","source_urls","update_of","article_id"],"entry");
-      assert(id(e.id) && !localIds.has(e.id) && id(e.event_key) && str(e.title,300) && str(e.summary,1600) && articles.has(e.article_id),"entry identity/article");
+      assert(id(e.id) && !localIds.has(e.id) && eventKey(e.event_key) && str(e.title,300) && str(e.summary,1600) && articles.has(e.article_id),"entry identity/article");
       assert(Array.isArray(e.source_urls) && e.source_urls.length>0 && e.source_urls.length<=20,"entry evidence");
       const urls=[...new Set(e.source_urls.map(publicURL))].sort();
       const normalized={id:e.id,event_key:e.event_key,title:e.title,summary:e.summary,source_urls:urls,update_of:e.update_of,article_id:e.article_id};
@@ -160,7 +165,7 @@ export function historyRows(files) {
   assert(h.schema_version==="1.0" && Array.isArray(h.entries) && h.entries.length<=100000,"history schema");
   for(const r of h.entries) {
     object(r,["id","event_key","date","revision","fingerprint","content_sha256"],"history entry");
-    assert(id(r.id)&&id(r.event_key)&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date+"T00:00:00Z").toISOString().slice(0,10)===r.date&&Number.isSafeInteger(r.revision)&&r.revision>=1&&sha(r.fingerprint)&&sha(r.content_sha256),"history entry values");
+    assert(id(r.id)&&eventKey(r.event_key)&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date+"T00:00:00Z").toISOString().slice(0,10)===r.date&&Number.isSafeInteger(r.revision)&&r.revision>=1&&sha(r.fingerprint)&&sha(r.content_sha256),"history entry values");
   }
   return h.entries;
 }

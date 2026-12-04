@@ -11,6 +11,15 @@ const HASH=/^[a-f0-9]{64}$/;
 export const REQUEST=/^[a-z0-9][a-z0-9-]{7,79}$/;
 const FILE=/^reports\/(\d{4}-\d\d-\d\d)\/(?:r([1-9]\d*)\/)?(report\.json|articles\/[a-z0-9][a-z0-9-]{0,79}\.md|assets\/[a-z0-9][a-z0-9-]{0,79}\.(png|jpg))$/;
 export function requireThat(ok,message){if(!ok)throw Error(message);}
+// This release reads dotted event keys, including during recovery, but admits
+// them only after a compatible reader is available as the production rollback.
+const REPORT_EVENT_KEY_WRITES_ENABLED = false;
+export function requireReportEventKeyIntake(report){
+ if(!REPORT_EVENT_KEY_WRITES_ENABLED&&report.entries.some(entry=>entry.event_key.includes('.'))){
+  throw Object.assign(Error('Dotted event key intake is disabled for this release'),
+   {researchPublicationRejection:'publication_event_key_write_disabled'});
+ }
+}
 export function isEditionPublicURL(url,edition){
  const match=/^(\d{4}-\d\d-\d\d)\/r[1-9]\d*$(?![\s\S])/.exec(edition);
  return !!match&&reportDate(match[1])&&(url===`https://sfcloud-ai.github.io/ai-infra-reports/${edition}/`||url===`https://sfcloud-ai.github.io/ai-infra-reports/${match[1]}/`);

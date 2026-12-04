@@ -49,14 +49,14 @@ export async function superviseTicks(tick,report,wait,signal,identity,onDeferred
 }
 async function main(){
  const [configFile,flag,...extra]=process.argv.slice(2);
- if(process.platform!=="linux"||process.getuid()<=0||!configFile||flag!=="--live"||extra.length)throw Error("Explicit non-root Linux service required");
+ if(process.platform!=="linux"||process.getuid()<=0||!configFile||!["--live","--live-direct"].includes(flag)||extra.length)throw Error("Explicit non-root Linux service required");
  const commit=releaseIdentity(process.cwd());
  const config=validateConfig(JSON.parse((await privateFile(configFile,16384)).toString("utf8")));
  await privateDirectory(config.state_dir);
  const stop=new AbortController();process.once("SIGTERM",()=>stop.abort());process.once("SIGINT",()=>stop.abort());
  const started_at=new Date().toISOString();
  await writeHealth(config.state_dir,{healthy:false,mode:'live',consumption_enabled:true,commit,successful_checks:0,checked_at:started_at,started_at,pid:process.pid,phase:'starting'});
- await superviseTicks(()=>runHandoff(configFile),async health=>{
+ await superviseTicks(()=>runHandoff(configFile,{directOnly:flag==="--live-direct"}),async health=>{
   await writeHealth(config.state_dir,health);
   (health.error?console.error:console.log)(JSON.stringify(health));
  },(ms,signal)=>delay(ms,undefined,{signal}),stop.signal,{mode:'live',consumption_enabled:true,commit,started_at,pid:process.pid},diagnostic=>console.log(JSON.stringify(diagnostic)));

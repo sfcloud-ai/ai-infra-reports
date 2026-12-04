@@ -7,7 +7,7 @@ import {stagingTable,originalRunId,assertPageAdmission,pageRevisionReserved,asse
 // Installation is offline under the original Publisher lock; normal ticks never
 // create policy or infer a missing ledger. Old Producer unknowns remain fenced.
 import {randomUUID} from 'node:crypto';
-import {acceptDataCommand,canonicalRequestDate,decodeBundle,requireThat,reportDate} from './report-handoff.mjs';
+import {acceptDataCommand,canonicalRequestDate,decodeBundle,requireThat,reportDate,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {assertFence} from './producer-admission-fence.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {producerInspection} from './producer-inspect.mjs';
@@ -108,6 +108,7 @@ export async function advanceSubmission(state,config,slack,query=queryScheduled,
     const prior=state.metadata(row.request_id);
     if(prior)requireThat(prior.hash===row.hash&&prior.source_ts===row.source_ts&&prior.detail.intake_file_id===row.file_id,'Original revision publication conflict');
     else{
+     requireReportEventKeyIntake(bundle.report);
      const pending=db.prepare("SELECT id,length(bytes) AS size FROM jobs WHERE phase!='receipt_sent' LIMIT 1001").all();
      requireThat(pending.length<=1000,'Publisher pending capacity exceeded');
      const read=db.prepare('SELECT bytes FROM jobs WHERE id=?');
@@ -175,6 +176,7 @@ export async function advanceSubmission(state,config,slack,query=queryScheduled,
    requireCompleteEdition(bundle.report);
    if(stored){requireThat(stored.hash===row.hash&&stored.report_date===date&&Buffer.from(stored.bytes).equals(bytes),'Original staged bytes cannot change');}
    else{
+    requireReportEventKeyIntake(bundle.report);
     if(page)checkPage(bundle);
     else{requireThat(!db.prepare('SELECT 1 FROM slack_staged_bundles WHERE report_date=?').get(date),'Date already staged');await emptyDay(state,config,row,date,query,clock);}
    }

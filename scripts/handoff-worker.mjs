@@ -1,3 +1,4 @@
+import {validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery} from './research-page-authority.mjs';
 import {REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
@@ -77,7 +78,14 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   // Revalidate after a restart/delay before producing the success receipt.
   const proof=await io.verify(job.detail.commit,bundle);
   requireThat(proof.publication_status==="verified"&&proof.commit===job.detail.commit&&proof.bundle_sha256===job.hash,"Publication proof mismatch");
-  const detail={...job.detail,proof};if(!state.move(id,"verified","sending",detail))return;
+  const detail={...job.detail,proof};
+  if(detail.intake_transport==='t4_direct_publication_v1'){
+   requireThat(validPublisherSource(state.db,job,detail),
+     'Direct publication receipt binding differs');
+   state.move(id,'verified','receipt_sent',{...detail,receipt_transport:'t4_direct_publication_v1',receipt_id:job.source_ts});
+   return; // Scheduled WeCom still verifies its own independent delivery.
+  }
+  if(!state.move(id,"verified","sending",detail))return;
   try{
    const ts=await io.receipt(job.source_ts,{schema_version:"1.0",status:"published",...proof,pr:job.detail.pr});
    requireThat(/^\d{10}\.\d{6}$/.test(ts),"Receipt timestamp missing");

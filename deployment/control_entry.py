@@ -207,7 +207,7 @@ def stage(commit, previous, root=ROOT, read=api, download=fetch):
 
 
 
-def application(root=ROOT):
+def application(root=ROOT, *, require_health=True):
     """独立读取服务身份与健康；既不载入凭据，也不打开业务账本。"""
     admin(CONFIG)
     config = json.loads(CONFIG.read_text())
@@ -224,14 +224,16 @@ def application(root=ROOT):
     if result.returncode:
         raise ValueError('application_state_unavailable')
     properties = dict(line.split('=', 1) for line in result.stdout.splitlines())
-    health = json.loads((Path(config['state']) / 'health.json').read_text())
-    checked = datetime.datetime.fromisoformat(health['checked_at'].replace('Z', '+00:00'))
-    age = (datetime.datetime.now(datetime.timezone.utc) - checked).total_seconds()
     if (properties['ActiveState'] != 'active' or properties['MainPID'] == '0'
-            or properties['WorkingDirectory'] != str(Path(config['base']) / 'releases' / active['commit'])
-            or health.get('healthy') is not True or health.get('commit') != active['commit']
-            or not 0 <= age < 180 or health.get('successful_checks', 0) < 2):
-        raise ValueError('application_not_healthy')
+            or properties['WorkingDirectory'] != str(Path(config['base']) / 'releases' / active['commit'])):
+        raise ValueError('application_binding_unavailable')
+    if require_health:
+        health = json.loads((Path(config['state']) / 'health.json').read_text())
+        checked = datetime.datetime.fromisoformat(health['checked_at'].replace('Z', '+00:00'))
+        age = (datetime.datetime.now(datetime.timezone.utc) - checked).total_seconds()
+        if (health.get('healthy') is not True or health.get('commit') != active['commit']
+                or not 0 <= age < 180 or health.get('successful_checks', 0) < 2):
+            raise ValueError('application_not_healthy')
     return {'commit': active['commit'], 'unit_sha256': hashlib.sha256(unit.read_bytes()).hexdigest(),
             'config_sha256': hashlib.sha256(CONFIG.read_bytes()).hexdigest(),
             'publisher_config_sha256': hashlib.sha256(Path(config['publisher_config']).read_bytes()).hexdigest()}
@@ -243,17 +245,34 @@ def invoke(directory, commit):
                           env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit})
 
 
-def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api):
+def revalidate(directory):
+    return subprocess.run(
+        ['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'revalidate-blocked-ledger'],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd='/',
+        env={'PATH': '/usr/bin:/bin', 'HOME': '/root'})
+
+
+def blocked_ledger(root):
+    admin(CONFIG)
+    config = json.loads(CONFIG.read_text())
+    return any((directory / 'active-ledger-blocked.json').exists()
+               for directory in (root, Path(config['state'])))
+
+
+def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api,
+            *, blocked=None, repair=revalidate):
     before, directory = current_record(root)
     pending = root / 'control-pending.json'
     if pending.exists() or (root / 'pending.json').exists():
         raise ValueError('control_or_application_outcome_requires_reconciliation')
+    if blocked is not None and blocked(root):
+        return repair(directory)
     ref = read('/git/ref/heads/main')['object']
     if ref.get('type') != 'commit' or not SHA.fullmatch(ref.get('sha', '')):
         raise ValueError('invalid_main_ref')
     commit = ref['sha']
-    blocked = root / 'control-blocked.json'
-    if blocked.exists() and json.loads(blocked.read_text()).get('commit') == commit:
+    failed_candidate = root / 'control-blocked.json'
+    if failed_candidate.exists() and json.loads(failed_candidate.read_text()).get('commit') == commit:
         raise ValueError('control_candidate_previously_failed')
     baseline = observe(root)
     after = before if commit == before['commit'] else prepare(commit, before['commit'], root)
@@ -268,7 +287,10 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     result = call(target, commit)
     if (root / 'pending.json').exists():
         raise ValueError('application_outcome_requires_reconciliation')
-    observed = observe(root)
+    # A failed pre-deployment ledger check can make health red by design.
+    # Reconcile only the unchanged original application binding, never deployment.
+    ledger_blocked = result.returncode != 0 and blocked is not None and blocked(root)
+    observed = observe(root, require_health=False) if ledger_blocked else observe(root)
     response = json.loads(result.stdout) if result.returncode == 0 else {}
     if (result.returncode == 0 and response.get('status') in ('updated', 'current')
             and response.get('commit') == commit and observed['commit'] == commit
@@ -281,9 +303,10 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
         verify_record(before, root)
         save(root / 'control-release.json', before)
         deferred = result.returncode == 0 and response.get('status') == 'deferred'
-        if not deferred:
-            save(blocked, {'commit': commit})
-        record['phase'] = 'deferred_original_retained' if deferred else 'controller_rolled_back'
+        if not deferred and not ledger_blocked:
+            save(failed_candidate, {'commit': commit})
+        record['phase'] = ('active_ledger_blocked_original_retained' if ledger_blocked
+                           else 'deferred_original_retained' if deferred else 'controller_rolled_back')
     else:
         raise ValueError('control_outcome_requires_reconciliation')
     save(root / 'control-last-operation.json', record)
@@ -300,7 +323,7 @@ def main():
     lock = os.open(ROOT / 'control-entry.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = execute()
+        result = execute(blocked=blocked_ledger)
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
         return result.returncode

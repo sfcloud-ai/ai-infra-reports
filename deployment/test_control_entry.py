@@ -157,6 +157,38 @@ class ControlTests(unittest.TestCase):
                     self.run_candidate(call)
                 self.assertTrue((self.root / 'control-pending.json').exists())
 
+    def test_predeployment_ledger_block_can_revalidate_without_healthy_worker(self):
+        marker = self.root / 'active-ledger-blocked.json'
+        def observe(root, *, require_health=True):
+            if require_health and marker.exists():
+                raise ValueError('application_not_healthy')
+            return dict(self.evidence)
+        def call(*args):
+            marker.write_text('{}')
+            return self.result('blocked', 1)
+        kwargs = dict(prepare=lambda *args: self.new, observe=observe,
+                      read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}},
+                      blocked=lambda root: marker.exists())
+        result = control.execute(self.root, call=call, **kwargs)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+        self.assertFalse((self.root / 'control-blocked.json').exists())
+        repaired = []
+        def repair(directory):
+            repaired.append(directory.name)
+            marker.unlink()
+            return self.result('deferred')
+        control.execute(self.root, call=lambda *args: self.fail('must revalidate first'),
+                        repair=repair, **kwargs)
+        self.assertEqual(repaired, [self.before])
+        def changed_application(*args):
+            self.evidence['publisher_config_sha256'] = 'different'
+            return call(*args)
+        with self.assertRaisesRegex(ValueError, 'requires_reconciliation'):
+            control.execute(self.root, call=changed_application, **kwargs)
+        self.assertTrue((self.root / 'control-pending.json').exists())
+
     def test_modified_controller_is_rejected_before_intent_or_execution(self):
         (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'file_changed'):
@@ -192,11 +224,25 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             control.source_tree(self.target, read)
 
+    def test_blocked_ledger_revalidates_only_with_installed_controller(self):
+        verified = []
+        def repair(directory):
+            verified.append(directory.name)
+            return self.result('deferred')
+        def never(*args):
+            self.fail('Unexpected external read or deployment')
+        result = control.execute(self.root, prepare=never, call=never, observe=never, read=never,
+                                 blocked=lambda root: root == self.root, repair=repair)
+        self.assertEqual(verified, [self.before])
+        self.assertEqual(json.loads(result.stdout)['status'], 'deferred')
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+
     def test_pinned_controller_cannot_deploy_a_different_commit(self):
         (self.root / 'active.json').write_text(json.dumps({'commit': self.before}))
         config = {'control': str(self.root), 'state': str(self.root)}
         with patch.dict(publisher.os.environ, {'REPORT_CD_EXPECTED_SHA': self.target}), \
-                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'snapshot'), \
+                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'validate_active_ledger'), \
                 patch.object(publisher, 'select_candidate', return_value={'commit': 'c' * 40}), \
                 patch.object(publisher, 'stage') as stage:
             with self.assertRaisesRegex(publisher.Deferred, 'superseded'):

@@ -273,3 +273,16 @@ Before enabling use, release the compatible Publisher and controller together
 and verify the fresh ledger against the candidate in an isolated rehearsal.
 Once a completion-intent custody receipt exists, the controller must reject
 rollback to a runtime without support for this receipt type.
+
+
+## Direct source preparation and start
+
+A direct source executor first requests a preparation receipt. Preparation does not authorize HTTPS. The executor must consume a matching T4 start receipt before it can send the GET. The short authorization still bounds when T4 can commit start. After that commit, the bound start receipt can be used only before the original lease and execution window expire.
+
+If a verified preparation reply arrives after expiry and the executor has not requested start, the normal role archiver preserves the original grant, preparation receipt, and zero-request observation together as a `source_not_dispatched_v1` result. Settle with `elapsed_seconds: null` to retain the full reservation. Check the preparation using the original operation UUID and check start separately using the receipt's `source_start_command_id`. T4 rejects this cancellation if start is already recorded, the preparation does not match, or the operation was a model or a legacy consumed dispatch. A lost or late start reply with an expired execution window remains unresolved.
+
+## Publisher rollout compatibility
+
+Install the reader transition while the service still uses its current route. The reader can resume an already permitted or staged report with a dotted arXiv event key. New permits, revisions and staging keep the previous intake rule. Deploy the reader and verify it is a healthy rollback before enabling dotted-key intake and declaring `reportEventKeyVersion` on the writer. The controller checks the rollback reader before draining, even if no report has used the new format yet.
+
+A direct audit may identify an archived elapsed value as a measured subtotal while retaining a zero-dispatch reservation. Before granting a permit, the Publisher independently binds that finding to the settled Research archive, the original source operations and their reservations. It still compares the audit limits and accounting with the frozen plan and the live ledger. A local summary or isolated permit supplies no production authority.

@@ -14,14 +14,21 @@ import {HandoffState,handoffScope} from "./handoff-state.mjs";
 import {openProviderCooldowns,providerIO,PROVIDER_SCOPES} from './provider-cooldowns.mjs';
 import {NoticeOutbox,notificationScope,acceptNoticeCommand,decodeNoticeCommand,advanceNotice,MAX_NOTICE_COMMAND,remoteReceiptCanWait} from "./notice-outbox.mjs";
 import {SlackHandoff,publicGitHub,publicMergeCommit} from "./slack-handoff.mjs";
-import {acceptMessage,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat,verifyReportPublication} from "./report-handoff.mjs";
+import {acceptMessage,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat,verifyReportPublication,requireReportEventKeyIntake} from "./report-handoff.mjs";
 import {advanceHandoff} from "./handoff-worker.mjs";
 import {proposeWithApp,reconcileProposalWithApp} from "./propose-with-app.mjs";
 import {validateCheckerConfig,runNoticeChecker} from "./notice-checker.mjs";
 import {safeDiagnostic,recordHandoffFailure,attemptDetail,localSlackNotStarted} from "./handoff-recovery.mjs";
-import {PublisherInbox,validateIntakeConfig} from './publisher-inbox.mjs';
+import {PublisherInbox,assertIntakeScope,validateIntakeConfig} from './publisher-inbox.mjs';
 import {withHandoffLock} from "./handoff-lock.mjs";
 export const REVISION_NOTICES_VERSION=1;
+import {assertDirectCutover,validateDirectCutover} from './producer-day.mjs';
+export async function requireActiveLedger(directory){
+ // The root CD controller serializes this marker with the publisher lock.
+ try{await lstat(path.join(directory,'active-ledger-blocked.json'));}
+ catch(error){if(error.code==='ENOENT')return;throw error;}
+ throw Error('Active Publisher ledger requires reconciliation');
+}
 export const PUBLISHER_LEDGER_LIMIT=10*1024**3;
 export async function privateDirectory(dir){
  requireThat(path.isAbsolute(dir)&&await realpath(dir)===path.resolve(dir),"Private directory must be absolute and not symlinked");
@@ -51,6 +58,7 @@ export function validateConfig(c){
  if(c&&Object.hasOwn(c,'producer_fence')){keys.push('producer_fence');validateFenceConfig(c.producer_fence);requireThat(c.durable_intake&&c.scheduled_delivery,'Producer fence requires durable scheduled intake');}
  if(c&&Object.hasOwn(c,'slack_submission')){keys.push('slack_submission');validateSubmissionConfig(c.slack_submission);requireThat(c.producer_fence&&c.durable_intake&&c.scheduled_delivery&&c.sender_user_app_id,'Slack staging requires fenced durable native intake');}
  if(c&&Object.hasOwn(c,'research_archive')){keys.push('research_archive');validateArchiveConfig(c.research_archive);requireThat(c.slack_submission,'Research archive requires durable staging');}
+ if(c&&Object.hasOwn(c,'direct_cutover')){keys.push('direct_cutover');validateDirectCutover(c.direct_cutover);requireThat(c.research_control&&c.durable_intake,'Direct cutover requires installed research authority');}
  if(c&&Object.hasOwn(c,'research_control')){keys.push('research_control');validateResearchControlConfig(c.research_control);requireThat(c.research_archive,'Research authority requires private archives');}
  requireThat(c&&Object.keys(c).sort().join()===keys.sort().join(),"Unexpected publisher config");
  for(const [key,prefix]of [["team_id","T"],["channel_id","[CG]"],["sender_user_id","U"],["bot_user_id","U"],["bot_id","B"]])requireThat(new RegExp("^"+prefix+"[A-Z0-9]+$").test(c[key]),"Publisher identity config");
@@ -80,11 +88,17 @@ export async function handoffTick(state,config,slack,io){
   assertFence(state.db,config.producer_fence);
   assertSubmission(state.db,config);
   assertResearchArchive(state.db,config);
-  assertResearchControl(state.db,config);
+  const controlEnabled=assertResearchControl(state.db,config);
+  if(slack===null){
+   requireThat(controlEnabled&&config.research_control.protocol==="repository_inputs_v1"&&config.durable_intake&&config.scheduled_delivery,"Direct ingress prerequisites are missing");
+   assertIntakeScope(state.db,config);
+   assertDirectCutover(state.db,config,null,now());
+  }
   requireThat(config.durable_intake||!state.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_intake_scan'").get(),'Durable intake configuration cannot be removed silently');
   const capture=(stage,error,extra={})=>{if(errors.length<16)errors.push({...safeDiagnostic(error,stage),...extra});};
-  const notices=config.notification_destination?new NoticeOutbox(state,notificationScope(config)):null;
-  const inbox=config.durable_intake?new PublisherInbox(state,config):null;
+  const directOnly=slack===null;
+  const notices=!directOnly&&config.notification_destination?new NoticeOutbox(state,notificationScope(config)):null;
+  const inbox=!directOnly&&config.durable_intake?new PublisherInbox(state,config):null;
   const statusEvents=[];
   const readFreshCommands=async()=>{
   let messages=[];
@@ -113,11 +127,12 @@ export async function handoffTick(state,config,slack,io){
    const prior=state.get(event.request_id);
    if(prior){requireThat(prior.hash===event.hash&&prior.source_ts===event.source_ts,"Duplicate request conflict");continue;}
    const bytes=await slack.download(event),bundle=await decodeBundle(bytes,{forPublication:true});
+   requireReportEventKeyIntake(bundle.report);
    requireThat(bundle.data.request_id===event.request_id&&bundle.hash===event.hash,"Message and bundle mismatch");state.admit(event,bytes);
    }catch(error){capture('intake_message',error,{source_ts:/^\d{10}\.\d{6}$/.test(message?.ts??'')?message.ts:null});}
   }
   };
-  if(!inbox)await readFreshCommands();
+  if(!directOnly&&!inbox)await readFreshCommands();
   // Bound each lane to one operation. A later PR must not starve completed-report
   // notices; a premature claim waits while its publication continues advancing.
   // T4 admission/status progresses independently of a lost Slack publication
@@ -149,14 +164,16 @@ export async function handoffTick(state,config,slack,io){
   // A blocked job is isolated. Persistent last-attempt ordering prevents an old
   // request from starving later dates, without erasing any uncertain intent.
   const reportStarted=now();
-  const candidates=state.pendingMetadata().filter(job=>job.phase!=='proposal_failed'&&(job.detail.recovery?.next_at??0)<=now()).sort((a,b)=>(a.detail.recovery?.last_attempt_at??0)-(b.detail.recovery?.last_attempt_at??0)||a.source_ts.localeCompare(b.source_ts));
+  const runnable=job=>(!directOnly||job.detail.intake_transport==='t4_direct_publication_v1')&&job.phase!=='proposal_failed';
+  const candidates=state.pendingMetadata().filter(job=>runnable(job)&&(job.detail.recovery?.next_at??0)<=now()).sort((a,b)=>(a.detail.recovery?.last_attempt_at??0)-(b.detail.recovery?.last_attempt_at??0)||a.source_ts.localeCompare(b.source_ts));
   for(const candidate of candidates.slice(0,8)){
    if(now()-reportStarted>90000)break;
    id??=candidate.id;
    state.move(candidate.id,candidate.phase,candidate.phase,attemptDetail(candidate.detail,now()));
    for(let step=0;step<5;step++){
     const before=state.metadata(candidate.id);if(before.phase==='receipt_sent')break;
-    const scopes={received:['github.app','github.producer'],proposing:['github.public'],proposal_unknown:['github.public'],pr_open:['github.public'],merged:['github.public'],verified:['github.public','slack.chat.postMessage'],sending:['slack.conversations.replies'],receipt_unknown:['slack.conversations.replies']}[before.phase]??[];
+    const desiredScopes={received:['github.app','github.producer'],proposing:['github.public'],proposal_unknown:['github.public'],pr_open:['github.public'],merged:['github.public'],verified:['github.public','slack.chat.postMessage'],sending:['slack.conversations.replies'],receipt_unknown:['slack.conversations.replies']}[before.phase]??[];
+    const scopes=before.detail.intake_transport==='t4_direct_publication_v1'?desiredScopes.filter(scope=>!scope.startsWith('slack.')):desiredScopes;
     const sharedDeadline=Math.max(0,...scopes.map(scope=>Math.max(state.providerDeadline(scope),io.providerDeadline?.(scope)??0)));
     if(sharedDeadline>now()){
      // A new or different report cannot bypass the same app/workspace quota.
@@ -186,17 +203,17 @@ export async function handoffTick(state,config,slack,io){
   }
   // A newly seen inspect query can use this tick's completed scan. Do not
   // impose an extra fixed poll interval before every fresh upload gate.
-  if(config.scheduled_delivery){
+  if(!directOnly&&config.scheduled_delivery){
    try{await advanceScheduledStatus(state,config,statusEvents,slack,io.scheduleQuery);}catch(error){capture('scheduled_status',error);}
   }
   if(inbox){
    try{const error=await inbox.admitOne(slack,now());if(error&&errors.length<16)errors.push(error);}catch(error){capture('intake_file',error);}
   }
-  if(config.slack_submission){
+  if(!directOnly&&config.slack_submission){
    if(config.research_control){try{const error=await advanceResearchControl(state,config,slack,now());if(error&&errors.length<16)errors.push(error);}catch(error){capture('research_control',error);}}
    try{const error=await advanceSubmission(state,config,slack,io.scheduleQuery,now());if(error&&errors.length<16)errors.push(error);}catch(error){capture('slack_submission',error);}
   }
-  if(config.research_archive){
+  if(!directOnly&&config.research_archive){
    try{const error=await advanceResearchArchive(state,config,slack,now());if(error&&errors.length<16)errors.push(error);}catch(error){capture('research_archive',error);}
   }
   const inboxPending=inbox?.pending()??[];
@@ -210,15 +227,15 @@ export async function handoffTick(state,config,slack,io){
   const blocked_research=config.research_archive?state.db.prepare("SELECT source_ts,request_id,kind,phase,next_at,diagnostic FROM research_archive_events WHERE phase='pending' AND diagnostic IS NOT NULL ORDER BY source_ts LIMIT 16").all().map(({diagnostic,...row})=>({...row,error:JSON.parse(diagnostic)})):[];
   const control_health=config.research_control?researchControlHealth(state.db):{blocked:[],frozen:[]};
   const blocked_control=control_health.blocked,frozen_control=control_health.frozen,control_warnings=control_health.warnings??[];
-  const due=pending.filter(job=>job.phase!=='proposal_failed').map(job=>job.detail.recovery?.next_at).filter(t=>Number.isFinite(t)&&t>0);
-  if(config.research_control){
+  const due=pending.filter(runnable).map(job=>job.detail.recovery?.next_at).filter(t=>Number.isFinite(t)&&t>0);
+  if(!directOnly&&config.research_control){
    const controls=state.db.prepare("SELECT next_at FROM research_control_events WHERE phase IN ('pending','ready') LIMIT 1000").all();
    due.push(...controls.map(row=>row.next_at||now()+1000));
    // Active leases need prompt bounded control admission; provider cooldowns
    // remain enforced by the same shared Slack client.
    if(state.db.prepare('SELECT 1 FROM research_control_runs WHERE lease_until>? LIMIT 1').get(now()))due.push(now()+5000);
   }
-  if(config.research_archive){
+  if(!directOnly&&config.research_archive){
    const queued=state.db.prepare("SELECT next_at FROM research_archive_events WHERE phase IN ('pending','ready') LIMIT 1000").all();
    due.push(...queued.map(row=>row.next_at||now()+1000));
   }
@@ -243,15 +260,20 @@ export async function handoffTick(state,config,slack,io){
   const next_delay_ms=due.length?Math.max(1000,Math.min(120000,Math.min(...due)-now())):120000;
   return {...(id?{request_id:id,phase:state.metadata(id).phase}:noticeResult??{phase:'idle'}),...(noticeResult?{notice:noticeResult}:{}),...(scheduled?{scheduled}:{}),...(inbox?{blocked_intake}:{}),...(waiting_report_parts.length?{waiting_report_parts}:{}),errors,blocked_reports,blocked_research,blocked_control,frozen_control,control_warnings,healthy:errors.length===0&&blocked_reports.length===0&&blocked_intake.length===0&&blocked_research.length===0&&blocked_control.length===0,next_delay_ms};
 }
-export async function runHandoff(configFile){
+export async function runHandoff(configFile,{directOnly=false}={}){
  requireThat(process.platform==="linux","Live publisher requires the reviewed Linux service layout");
- const config=validateLiveConfig(JSON.parse((await privateFile(configFile,16384)).toString("utf8")));
- const token=(await privateFile(config.slack_token_file,8192)).toString("utf8").trim();requireThat(/^xoxb-[a-zA-Z0-9-]+$/.test(token),"Dedicated Slack bot token required");
- await privateDirectory(config.state_dir);
- return withHandoffLock(config.state_dir,async()=>{
+ const readConfig=async()=>validateLiveConfig(JSON.parse((await privateFile(configFile,16384)).toString("utf8")));
+ const stateDir=(await readConfig()).state_dir;
+ await privateDirectory(stateDir);
+ return withHandoffLock(stateDir,async()=>{
+ const config=await readConfig();
+ requireThat(config.state_dir===stateDir&&directOnly===!!config.direct_cutover,"Publisher transport differs from installed configuration");
+ const token=directOnly?null:(await privateFile(config.slack_token_file,8192)).toString("utf8").trim();
+ requireThat(directOnly||/^xoxb-[a-zA-Z0-9-]+$/.test(token),"Dedicated Slack bot token required");
+ await requireActiveLedger(config.state_dir);
  const cooldowns=await openProviderCooldowns(config,{privateFile,privateDirectory,createDirectory:true});
  try{
- const slack=await prepareSlack(new SlackHandoff(config,token,fetch,{cooldowns}));
+ const slack=directOnly?null:await prepareSlack(new SlackHandoff(config,token,fetch,{cooldowns}));
  const filename=path.join(config.state_dir,"handoff.sqlite");
  try{const f=await open(filename,"wx",0o600);await f.close();}catch(e){if(e.code!=="EEXIST")throw e;}
  await privateFile(filename,PUBLISHER_LEDGER_LIMIT,false);
