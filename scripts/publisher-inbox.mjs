@@ -144,8 +144,9 @@ export class PublisherInbox{
    }
    this.db.prepare("UPDATE publisher_inbox SET phase='admitted',next_at=0,diagnostic=NULL WHERE source_ts=?").run(row.source_ts);
   }catch(error){
-   if(['publication_requires_six_complete_topics','publication_event_key_write_disabled'].includes(error.researchPublicationRejection)){
-    const diagnostic={stage:'intake_file',code:error.researchPublicationRejection,outcome:'not_admitted',...event};
+   if(['publication_requires_six_complete_topics','publication_event_key_write_disabled','publication_event_key_invalid'].includes(error.researchPublicationRejection)){
+    // An older controller must recognize the terminal persisted intake state.
+    const diagnostic={stage:'intake_file',code:'publication_requires_six_complete_topics',outcome:'not_admitted',...event};
     this.db.prepare("UPDATE publisher_inbox SET phase='fenced',next_at=0,diagnostic=? WHERE source_ts=? AND phase='pending'").run(JSON.stringify(diagnostic),row.source_ts);
     return diagnostic;
    }

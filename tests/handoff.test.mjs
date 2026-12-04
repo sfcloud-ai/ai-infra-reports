@@ -34,6 +34,23 @@ test("transport round-trip is data-only and feeds the existing validating publis
  const api=new FakeGitHub();const result=await propose(api,bundle.files,api.base);
  assert.match(result.url,/\/pull\//);assert.equal(api.pulls[0].draft,true);
 });
+test("rollback resumes an admitted dotted report while fresh proposals stay blocked",async()=>{
+ const api=new FakeGitHub(),dotted=new Map(files),meta=root+"report.json";
+ const edition=JSON.parse(dotted.get(meta));
+ edition.entries[0].event_key="arxiv-2612.06289v1-suga";
+ dotted.set(meta,Buffer.from(JSON.stringify(edition)));
+ const admitted=await encodeBundle(dotted,request,api.base,prompt);
+ await assert.rejects(()=>propose(api,dotted,api.base),/validation/);
+ await assert.rejects(()=>propose(api,dotted,api.base,{admittedReportSha256:"0".repeat(64)}),/validation/);
+ assert.equal(api.pulls.length,0);
+ const state=new HandoffState(":memory:",config);
+ try{
+  state.admit({...event,hash:digest(admitted)},admitted);
+  await advanceHandoff(state,request,{propose:(files,base,options)=>propose(api,files,base,options)});
+  assert.equal(state.get(request).phase,"pr_open");
+  assert.equal(api.pulls.length,1);
+ }finally{state.close();}
+});
 test("bundle rejects extra authority fields, traversal, undeclared files, hash drift and duplicate paths",async()=>{
  for(const mutate of [d=>d.token="secret",d=>d.files[0].path="../x",d=>d.files[0].sha256="0".repeat(64),d=>d.files.push(d.files[0]),d=>d.files[0].base64+="\n",d=>d.repository="other/repo"]){
   const d=JSON.parse(bytes);mutate(d);await assert.rejects(()=>decodeBundle(Buffer.from(JSON.stringify(d))));

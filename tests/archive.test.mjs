@@ -17,6 +17,10 @@ test("arXiv event identities retain their decimal without relaxing report slugs"
  assert.doesNotThrow(()=>requireReportEventKeyIntake(JSON.parse(original.get(meta))));
  assert.throws(()=>requireReportEventKeyIntake(JSON.parse(f.get(meta))),
   {researchPublicationRejection:"publication_event_key_write_disabled"});
+ assert.throws(()=>requireReportEventKeyIntake({entries:[{event_key:null}]}),
+  {researchPublicationRejection:"publication_event_key_invalid"});
+ const before=reindex(new Map([...f].filter(([path])=>!path.startsWith("reports/2026-10-31/"))));
+ assert.throws(()=>validateChange(before,f),/new dotted event key/);
  assert.throws(()=>validateArchive(edit(copy(),r=>{r.entries[0].id=key;})),/entry identity/);
  for(const invalid of ["other.thing","arxiv-2612..06289v1","arxiv-2612.06289/path",
    "arxiv-2612.06289%2fpath","arxiv-2612.06289v0-suga","arxiv-2612.06289v1-suga\n",

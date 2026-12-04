@@ -1,6 +1,6 @@
 // Data-only Slack transport. Archive and history validation still run in propose().
 import {pathToFileURL} from "node:url";
-import {readReports,digest,REPOSITORY} from "./archive.mjs";
+import {readReports,digest,REPOSITORY,allowedReportEventKeyWrites,validReportEventKeys} from "./archive.mjs";
 import {validateRasters} from "./rasters.mjs";
 import {verifyPublication,verifyPublicationUnchanged} from "./verify-publication.mjs";
 import {validateReportFields} from './revision-notice.mjs';
@@ -13,10 +13,12 @@ const FILE=/^reports\/(\d{4}-\d\d-\d\d)\/(?:r([1-9]\d*)\/)?(report\.json|article
 export function requireThat(ok,message){if(!ok)throw Error(message);}
 // This release reads dotted event keys, including during recovery, but admits
 // them only after a compatible reader is available as the production rollback.
-const REPORT_EVENT_KEY_WRITES_ENABLED = false;
 export function requireReportEventKeyIntake(report){
- if(!REPORT_EVENT_KEY_WRITES_ENABLED&&report.entries.some(entry=>entry.event_key.includes('.'))){
-  throw Object.assign(Error('Dotted event key intake is disabled for this release'),
+ if(!validReportEventKeys(report.entries)){
+  throw Object.assign(Error('Invalid report event key'),{researchPublicationRejection:'publication_event_key_invalid'});
+ }
+ if(!allowedReportEventKeyWrites(report.entries)){
+  throw Object.assign(Error('New dotted event keys are not enabled'),
    {researchPublicationRejection:'publication_event_key_write_disabled'});
  }
 }

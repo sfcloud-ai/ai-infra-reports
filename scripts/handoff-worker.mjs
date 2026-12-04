@@ -1,6 +1,6 @@
 import {validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery} from './research-page-authority.mjs';
-import {REPOSITORY} from "./archive.mjs";
+import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
 const PR=new RegExp("^https://github.com/"+REPOSITORY+"/pull/([1-9][0-9]*)$");
@@ -14,9 +14,13 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   return;
  }
  const bundle=await decodeBundle(job.bytes);
+ requireThat(bundle.hash===job.hash&&bundle.data.request_id===id,"Admitted report identity changed");
+ // A compatible rollback can finish a job that the later writer admitted.
+ // Public proposal entry points do not supply this durable admission binding.
+ const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));
  if(["proposing","proposal_unknown"].includes(job.phase)){
   requireThat(typeof io.reconcileProposal==='function',"Unresolved external mutation; operator reconciliation required");
-  const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha);
+  const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256});
   if(result.outcome==='published'){
    requireThat(PR.test(result.url)&&SHA.test(result.sha),"Unexpected reconciled proposal response");
    state.move(id,job.phase,"pr_open",{...job.detail,pr:result.url,head:result.sha});
@@ -40,7 +44,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   assertPageCorrectionDelivery(state.db,bundle,schedulerActivation);
   if(!state.move(id,"received","proposing",job.detail))return;
   try{
-   const result=await io.propose(bundle.files,bundle.data.expected_base_sha);
+   const result=await io.propose(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256});
    requireThat(PR.test(result.url)&&SHA.test(result.sha),"Unexpected proposal response");
    state.move(id,"proposing","pr_open",{...job.detail,pr:result.url,head:result.sha});
   }catch(error){
