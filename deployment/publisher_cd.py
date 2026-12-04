@@ -319,7 +319,7 @@ def fenced_intake_is_ineligible(database, fence, row):
                 and grant[2] == file_id and (not grant[3] or grant[3] == source))
 
 
-def snapshot(path, settled=True, *, fingerprint=True):
+def snapshot(path, settled=True, *, fingerprint=True, revalidate_settlement=False):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
         database.execute("PRAGMA query_only=ON")
         database.execute("BEGIN")
@@ -589,13 +589,13 @@ def snapshot(path, settled=True, *, fingerprint=True):
             rows = database.execute("SELECT * FROM " + name + " ORDER BY " + (",".join(keys) if keys else "rowid"))
             result.append([name, sql, [[{"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
                                       for value in row] for row in rows]])
-        if settled:
-            require_settled_operations(database, {row[0] for row in tables}, fence)
+        if settled or revalidate_settlement:
+            require_settled_operations(database, {row[0] for row in tables}, fence, allow_pending=not settled)
         if fingerprint:
             return hashlib.sha256(json.dumps(result, separators=(",", ":")).encode()).hexdigest()
 
 
-def require_settled_operations(database, table_names, fence):
+def require_settled_operations(database, table_names, fence, *, allow_pending=False):
     # A retained byte range waits for an external authenticated share.
     # Compatible releases resume it in place, including unknown POSTs.
     waiting = ""
@@ -603,22 +603,32 @@ def require_settled_operations(database, table_names, fence):
         waiting = (" AND NOT (phase='receiving' AND kind='part-0' AND EXISTS "
                    "(SELECT 1 FROM research_control_report_parts p WHERE p.part=0 "
                    "AND p.source_ts=slack_submission_events.source_ts AND p.file_id=slack_submission_events.file_id))")
+    pending_reasons = []
     if 'research_page_staged' in table_names and database.execute("SELECT 1 FROM research_page_staged WHERE phase!='admitted'").fetchone():
-        raise Deferred('unfinished_page_submission')
-    if 'slack_submission_policy' in table_names and (database.execute("SELECT 1 FROM slack_submission_events WHERE phase!='done' AND NOT coalesce(phase='fenced' AND json_extract(diagnostic,'$.stage')='research_publication' AND json_extract(diagnostic,'$.outcome')='rejected',0)" + waiting).fetchone()
-                        or database.execute("SELECT 1 FROM slack_staged_bundles WHERE phase!='admitted'").fetchone()):
-        raise Deferred('unfinished_slack_submission')
+        pending_reasons.append('unfinished_page_submission')
+    if 'slack_submission_policy' in table_names:
+        if database.execute("SELECT 1 FROM slack_submission_events WHERE phase='fenced' AND diagnostic IS NOT NULL AND NOT json_valid(diagnostic)").fetchone():
+            raise ValueError('invalid_slack_submission_diagnostic')
+        if (database.execute("SELECT 1 FROM slack_submission_events WHERE phase!='done' AND NOT coalesce(phase='fenced' AND json_extract(diagnostic,'$.stage')='research_publication' AND json_extract(diagnostic,'$.outcome')='rejected',0)" + waiting).fetchone()
+                or database.execute("SELECT 1 FROM slack_staged_bundles WHERE phase!='admitted'").fetchone()):
+            pending_reasons.append('unfinished_slack_submission')
     if 'publisher_inbox' in table_names:
-        pending = database.execute("SELECT request_id,hash,file_id,source_ts,phase,diagnostic FROM publisher_inbox WHERE phase!='admitted'").fetchall()
-        if any(row[4] != 'fenced' or not (settled_edition_intake(row) or fence and fenced_intake_is_ineligible(database, fence, row[:4])) for row in pending):
-            raise Deferred('in_flight_or_unknown_operation')
+        pending = database.execute("SELECT request_id,hash,file_id,source_ts,phase,diagnostic FROM publisher_inbox WHERE phase!='admitted'")
+        for row in pending:
+            if row[4] != 'fenced' or not (settled_edition_intake(row) or fence and fenced_intake_is_ineligible(database, fence, row[:4])):
+                pending_reasons.append('in_flight_or_unknown_operation')
     if 'scheduled_handoffs' in table_names:
-        require_settled_scheduled(database)
-    for name, phase in (("publisher_inbox", "admitted"), ("jobs", "receipt_sent"), ("notices", "sender_reported"), ("notice_commands", "response_sent"), ("notice_recovery_authorizations", "consumed"), ("remote_native_runs", "complete"), ("remote_native_ops", "acknowledged"), ("scheduled_status_replies", "sent")):
-        if name == 'publisher_inbox':
-            continue
+        try:
+            require_settled_scheduled(database)
+        except Deferred as error:
+            pending_reasons.append(str(error))
+    for name, phase in (("jobs", "receipt_sent"), ("notices", "sender_reported"), ("notice_commands", "response_sent"), ("notice_recovery_authorizations", "consumed"), ("remote_native_runs", "complete"), ("remote_native_ops", "acknowledged"), ("scheduled_status_replies", "sent")):
         if name in table_names and database.execute("SELECT count(*) FROM " + name + " WHERE phase!=?", (phase,)).fetchone()[0]:
-            raise Deferred("in_flight_or_unknown_operation")
+            pending_reasons.append('in_flight_or_unknown_operation')
+    # Revalidation must execute the same integrity checks. Healthy unfinished
+    # work can continue once the guard clears, so only deployment requires drain.
+    if pending_reasons and not allow_pending:
+        raise Deferred(pending_reasons[0])
 
 
 def require_settled_scheduled(database):
@@ -1258,7 +1268,7 @@ def validate_active_ledger(control, database, current, *, settled=True):
                database.parent / "active-ledger-blocked.json")
     with publisher_ledger_lock(database):
         try:
-            snapshot(database, settled=settled, fingerprint=False)
+            snapshot(database, settled=settled, fingerprint=False, revalidate_settlement=not settled)
             if settled:
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
                     direct = source.execute("SELECT 1 FROM sqlite_master WHERE name='research_direct_archive_runs'").fetchone()

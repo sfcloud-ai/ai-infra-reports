@@ -500,6 +500,31 @@ class LedgerTests(unittest.TestCase):
             database.execute("UPDATE scheduled_status_replies SET phase='sent',reply_ts='reply'")
         self.assertNotEqual(cd.snapshot(self.database), before)
 
+    def test_ledger_revalidation_keeps_failed_inbox_check_until_fixed(self):
+        self.intake()
+        state = self.root
+        control = self.root / 'control'
+        control.mkdir()
+        with connection(self.database) as database:
+            database.execute("INSERT INTO publisher_inbox(source_ts,request_id,file_id,hash) VALUES('1','pending','FA','a')")
+            database.execute("INSERT INTO publisher_inbox(source_ts,request_id,file_id,hash,phase,diagnostic)"
+                             " VALUES('2','fenced','FB','b','fenced','{')")
+        markers = [directory / 'active-ledger-blocked.json' for directory in (state, control)]
+        with patch.object(cd, 'publisher_ledger_lock', side_effect=lambda db: closing(Mock())), \
+                patch.object(cd, 'atomic', side_effect=lambda path, data: path.write_bytes(data)):
+            with self.assertRaises(json.JSONDecodeError):
+                cd.validate_active_ledger(control, self.database, "a" * 40)
+            self.assertTrue(all(marker.exists() for marker in markers))
+            with self.assertRaises(json.JSONDecodeError):
+                cd.validate_active_ledger(control, self.database, "a" * 40, settled=False)
+            self.assertTrue(all(marker.exists() for marker in markers))
+            with connection(self.database) as database:
+                database.execute("UPDATE publisher_inbox SET diagnostic='{}' WHERE phase='fenced'")
+            cd.validate_active_ledger(control, self.database, "a" * 40, settled=False)
+            self.assertTrue(all(not marker.exists() for marker in markers))
+            with self.assertRaises(cd.Deferred):
+                cd.validate_active_ledger(control, self.database, "a" * 40)
+
     def test_intake_exact_schema_and_scope_required_even_for_unsettled_snapshot(self):
         for sql in ['DROP TABLE publisher_inbox', 'DROP TABLE publisher_intake_scan',
                     'DELETE FROM publisher_intake_scan', "UPDATE publisher_intake_scan SET scope='invalid'",

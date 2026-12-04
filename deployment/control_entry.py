@@ -266,6 +266,16 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     if pending.exists() or (root / 'pending.json').exists():
         raise ValueError('control_or_application_outcome_requires_reconciliation')
     if blocked is not None and blocked(root):
+        last = root / 'control-last-operation.json'
+        if last.exists():
+            admin(last)
+            record = json.loads(last.read_text())
+            if record.get('phase') == 'active_ledger_blocked_original_retained':
+                if record.get('before') != before:
+                    raise ValueError('ledger_repair_controller_binding_changed')
+                # The rollback controller may predate the revalidation command.
+                # Reuse the verified controller that performed the failed check.
+                directory = verify_record(record['after'], root)
         return repair(directory)
     ref = read('/git/ref/heads/main')['object']
     if ref.get('type') != 'commit' or not SHA.fullmatch(ref.get('sha', '')):

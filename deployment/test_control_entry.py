@@ -181,13 +181,24 @@ class ControlTests(unittest.TestCase):
             return self.result('deferred')
         control.execute(self.root, call=lambda *args: self.fail('must revalidate first'),
                         repair=repair, **kwargs)
-        self.assertEqual(repaired, [self.before])
+        self.assertEqual(repaired, [self.target])
+        self.assertEqual(control.current_record(self.root)[0], self.old)
         def changed_application(*args):
             self.evidence['publisher_config_sha256'] = 'different'
             return call(*args)
         with self.assertRaisesRegex(ValueError, 'requires_reconciliation'):
             control.execute(self.root, call=changed_application, **kwargs)
         self.assertTrue((self.root / 'control-pending.json').exists())
+
+    def test_ledger_repair_rejects_changed_checker_without_running_it(self):
+        last = self.root / 'control-last-operation.json'
+        control.save(last, {'before': self.old, 'after': self.new,
+                            'phase': 'active_ledger_blocked_original_retained'})
+        (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'file_changed'):
+            control.execute(self.root, blocked=lambda root: True,
+                            repair=lambda directory: self.fail('modified checker executed'))
+        self.assertEqual(control.current_record(self.root)[0], self.old)
 
     def test_modified_controller_is_rejected_before_intent_or_execution(self):
         (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
