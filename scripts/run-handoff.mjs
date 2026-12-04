@@ -14,7 +14,7 @@ import {HandoffState,handoffScope} from "./handoff-state.mjs";
 import {openProviderCooldowns,providerIO,PROVIDER_SCOPES} from './provider-cooldowns.mjs';
 import {NoticeOutbox,notificationScope,acceptNoticeCommand,decodeNoticeCommand,advanceNotice,MAX_NOTICE_COMMAND,remoteReceiptCanWait} from "./notice-outbox.mjs";
 import {SlackHandoff,publicGitHub,publicMergeCommit} from "./slack-handoff.mjs";
-import {acceptMessage,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat,verifyReportPublication} from "./report-handoff.mjs";
+import {acceptMessage,acceptReportStatus,acceptProducerInspect,acceptProducerDay,decodeBundle,requireThat,verifyReportPublication,requireReportEventKeyIntake} from "./report-handoff.mjs";
 import {advanceHandoff} from "./handoff-worker.mjs";
 import {proposeWithApp,reconcileProposalWithApp} from "./propose-with-app.mjs";
 import {validateCheckerConfig,runNoticeChecker} from "./notice-checker.mjs";
@@ -113,6 +113,7 @@ export async function handoffTick(state,config,slack,io){
    const prior=state.get(event.request_id);
    if(prior){requireThat(prior.hash===event.hash&&prior.source_ts===event.source_ts,"Duplicate request conflict");continue;}
    const bytes=await slack.download(event),bundle=await decodeBundle(bytes,{forPublication:true});
+   requireReportEventKeyIntake(bundle.report);
    requireThat(bundle.data.request_id===event.request_id&&bundle.hash===event.hash,"Message and bundle mismatch");state.admit(event,bytes);
    }catch(error){capture('intake_message',error,{source_ts:/^\d{10}\.\d{6}$/.test(message?.ts??'')?message.ts:null});}
   }
@@ -259,8 +260,8 @@ export async function runHandoff(configFile){
  try{
  for(const scope of PROVIDER_SCOPES){const deadline=state.providerDeadline(scope);if(deadline)cooldowns.defer(scope,deadline);}
  const io={
-  propose:async(files,base)=>proposeWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id,privateKey:await privateFile(config.producer_key_file,32768)},{ready:config.ready_for_review}),
-  reconcileProposal:(files,base)=>reconcileProposalWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id}),
+  propose:async(files,base,{admittedReportSha256})=>proposeWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id,privateKey:await privateFile(config.producer_key_file,32768)},{ready:config.ready_for_review,admittedReportSha256}),
+  reconcileProposal:(files,base,{admittedReportSha256})=>reconcileProposalWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id},{admittedReportSha256}),
   readPR:n=>publicGitHub("/pulls/"+n),readMergeCommit:publicMergeCommit,readCommit:sha=>publicGitHub("/git/commits/"+sha),
   verify:verifyReportPublication,verifyAsset:request=>slack.controlAsset(request),receipt:(thread,proof)=>slack.receipt(thread,proof),findReceipt:(thread,proof)=>slack.findControlReceipt(thread,'!ai-report receipt '+JSON.stringify(proof))
  };

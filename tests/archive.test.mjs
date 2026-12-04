@@ -1,12 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readReports,validateArchive,validateChange,digest,json,publicURL} from "../scripts/archive.mjs";
+import {requireReportEventKeyIntake} from "../scripts/report-handoff.mjs";
 const original=await readReports("tests/fixtures/archive");
 const copy=()=>new Map([...original].map(([p,b])=>[p,Buffer.from(b)]));
 const empty=new Map([["reports/index.json",Buffer.from(json({schema_version:"1.0",reports:[],entries:[]}))]]);
 function edit(files,fn){const p="reports/2026-10-31/r1/report.json",r=JSON.parse(files.get(p));fn(r);files.set(p,Buffer.from(json(r)));return files;}
 function reindex(files){files.set("reports/index.json",Buffer.from(json(validateArchive(files,{checkIndex:false}).index)));return files;}
 test("daily index and separate articles validate, empty production archive is valid",()=>{assert.equal(validateArchive(original).reports.length,2);assert.equal(validateArchive(empty).reports.length,0);});
+test("arXiv event identities retain their decimal without relaxing report slugs",()=>{
+ const key="arxiv-2612.06289v1-suga";
+ const f=reindex(edit(copy(),r=>{r.entries[0].event_key=key;}));
+ const index=validateArchive(f).index;
+ assert.equal(index.entries.find(row=>row.id==="2026-10-31-kv-cache").event_key,key);
+ const meta="reports/2026-10-31/r1/report.json";
+ assert.doesNotThrow(()=>requireReportEventKeyIntake(JSON.parse(original.get(meta))));
+ assert.throws(()=>requireReportEventKeyIntake(JSON.parse(f.get(meta))),
+  {researchPublicationRejection:"publication_event_key_write_disabled"});
+ assert.throws(()=>requireReportEventKeyIntake({entries:[{event_key:null}]}),
+  {researchPublicationRejection:"publication_event_key_invalid"});
+ const before=reindex(new Map([...f].filter(([path])=>!path.startsWith("reports/2026-10-31/"))));
+ assert.throws(()=>validateChange(before,f),/new dotted event key/);
+ assert.throws(()=>validateArchive(edit(copy(),r=>{r.entries[0].id=key;})),/entry identity/);
+ for(const invalid of ["other.thing","arxiv-2612..06289v1","arxiv-2612.06289/path",
+   "arxiv-2612.06289%2fpath","arxiv-2612.06289v0-suga","arxiv-2612.06289v1-suga\n",
+   "arxiv-2612.06289-"+"x".repeat(80)]){
+  assert.throws(()=>validateArchive(edit(copy(),r=>{r.entries[0].event_key=invalid;})),/entry identity/);
+ }
+});
 test("index must be atomic with content",()=>{const f=copy();f.set("reports/index.json",empty.get("reports/index.json"));assert.throws(()=>validateArchive(f),/same commit/);});
 test("changed article bytes invalidate hash",()=>{const f=copy();f.set("reports/2026-10-31/r1/articles/kv-cache.md",Buffer.from("altered"));assert.throws(()=>validateArchive(f),/hash/);});
 test("unknown paths and symlink-shaped filenames fail closed",()=>{for(const p of ["reports/../x","reports/2026-10-31/r1/run.mjs","reports/2026-10-31/r1/assets/x.svg"]){const f=copy();f.set(p,Buffer.from("x"));assert.throws(()=>validateArchive(f),/unexpected path/);}});
