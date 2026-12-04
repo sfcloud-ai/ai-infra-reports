@@ -2517,6 +2517,52 @@ test('T4 atomically consumes a reserve grant and treats lost acknowledgement as 
   assert.throws(()=>consumeDirectDispatch(s.db,config,second,now+10),/direct_dispatch_fenced/);
  }finally{s.close();}
 });
+for(const kind of ['source','model'])test('direct '+kind+' cannot settle measured work without its consumed host grant',async()=>{
+ const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan()),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const op=kind==='source'?source():source('editor','model');
+  const reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
+  assert.equal(grant.dispatch_granted,true,grant.code);
+  const dispatch={id,command_id:reservation.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reservation.command_id).original_grant_receipt_sha256};
+  let archiveHead=null;
+  const attempt=(grantCommandId)=>{
+   const body=Buffer.from('ok'),headers=Buffer.alloc(0),bodyHash=digest(body);
+   const result={request_id:id,operation_id:op.operation_id,input_sha256:op.input_sha256,
+    grant_command_id:grantCommandId,status:'ok',elapsed_seconds:1,body_sha256:bodyHash,
+    ...(kind==='model'?{stage:'editor'}:{url:op.input.url,transport:'node_https_v1',dispatch_started:true,
+     attempts_in_this_operation:1,content_sha256:bodyHash,artifacts:{
+      'response.body.bin':{bytes:body.length,sha256:bodyHash},
+      'response.headers.bin':{bytes:headers.length,sha256:digest(headers)}}})};
+   const packet=packRoleResult({result,body_base64:body.toString('base64'),headers_base64:''},
+    op.operation_id,randomUUID(),archiveHead);
+   const stored=receiveDirectResearchArchive(s.db,config,auth,packet.archive_sha256,packet.bytes,now+15);
+   assert.equal(stored.hash,packet.archive_sha256);
+   assert.equal(stored.transport,'t4_direct_archive_v1');
+   archiveHead=packet.archive_sha256;
+   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+    archive_sha256:archiveHead,file_sha256:packet.result_sha256,native_result:null},grant.run),now+16);
+  };
+  const code='direct_'+kind+'_result_binding';
+  assert.equal(attempt(reservation.command_id).code,code);
+  if(kind==='source'){
+   consumeDirectDispatch(s.db,config,{...dispatch,operation:'source-prepare'},now+10);
+   assert.equal(attempt(reservation.command_id).code,code);
+  }
+  const unsettled=s.db.prepare('SELECT phase,elapsed_seconds FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
+  assert.equal(unsettled.phase,'intent');
+  assert.equal(unsettled.elapsed_seconds,null);
+  consumeDirectDispatch(s.db,config,{...dispatch,operation:kind==='source'?'source-start':'dispatch'},now+12);
+  assert.equal(attempt(randomUUID()).code,code);
+  const valid=attempt(reservation.command_id);
+  assert.equal(valid.status,'committed',valid.code);
+  assert.equal(valid.run.charged_seconds,1);
+ }finally{s.close();}
+});
 for(const consumed of [false,true])test(consumed?'direct consumed dispatch rejects a local claim of zero network calls':'direct expired undispatched grant preserves the original receipt and never replays dispatch',()=>{
  const s=setup();
  try{

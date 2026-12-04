@@ -236,7 +236,9 @@ export function verifyPublicationTimingSubtotals(db,run,audit,metadata,cache,pag
   }
   const measured=source.attempt_records.filter(attempt=>attempt.elapsed_seconds!==null);
   const accounted=ops.filter(op=>op.kind==='source'&&op.input_hash===input&&op.elapsed_seconds!==null);
-  need(measured.length>0&&measured.length===accounted.length&&measured.every(attempt=>{
+  const actualSubtotal=accounted.reduce((seconds,op)=>seconds+op.elapsed_seconds,0);
+  need(measured.length>0&&measured.length===accounted.length&&
+   Math.abs(subtotal.measured_subtotal_seconds-actualSubtotal)<=RESEARCH_SECONDS_EPSILON&&measured.every(attempt=>{
    const outcome=attempt.status==='ok'?'success':['failed','timeout'].includes(attempt.status)?'failed':null;
    const index=accounted.findIndex(op=>outcome&&op.elapsed_seconds===attempt.elapsed_seconds&&
     op.reserved_seconds===attempt.reserved_seconds&&classifiedResult(db,run,op,cache)?.outcome===outcome);
@@ -483,6 +485,7 @@ function classifyStoredResult(db,run,op,cache){
   }
   return {authenticated:true,outcome:'not_dispatched',archive_sha256:op.result_archive,file_sha256:op.result_file};
  }
+ if(directResearchArchiveRun(db,run.request_id)&&!consumedDirectWork(db,run,op,result))return null;
  if(op.kind==='source' && decoded.files.some(f=>f.path===followupPath(op.operation_id))){
   const followup=archivedFollowup(decoded.files,result,file.data,op);
   if(!followup)return null;
@@ -920,11 +923,13 @@ function apply(db,c,now,config,commandHash,direct=false){
     need(c.args.native_result===null,'research_result_kind');need(archive(db,c.request_id,c.args.archive_sha256).some(f=>f.sha256===c.args.file_sha256),'result_bytes_missing');
     const stored=commandArchive(db,run.request_id,c.args.archive_sha256,cache),file=stored?.byHash.get(c.args.file_sha256);
     let candidate;try{candidate=JSON.parse(file.data);}catch{}
-    if(op.kind==='source'&&candidate?.status!=='not_dispatched'&&
-       directSourcePreparation(db,op.operation_id)?.request_id===run.request_id){
-     const start=db.prepare('SELECT bytes FROM research_control_commands WHERE command_id=? AND request_id=?').get(sourceStartId(op.operation_id),run.request_id);
-     need(start&&JSON.parse(Buffer.from(start.bytes)).action==='direct_source_start'&&
-      candidate?.transport==='node_https_v1'&&candidate.dispatch_started===true&&candidate.attempts_in_this_operation===1&&
+    if(direct&&candidate?.status!=='not_dispatched'){
+     const code=op.kind==='source'?'direct_source_result_binding':'direct_model_result_binding';
+     need(candidate&&elapsed!==null&&candidate.elapsed_seconds===elapsed&&consumedDirectWork(db,run,op,candidate),code);
+     if(op.kind==='model')need(['success','ok','partial','failed','timeout'].includes(candidate.stage_status??candidate.status),code);
+    }
+    if(direct&&op.kind==='source'&&candidate?.status!=='not_dispatched'){
+     need(candidate?.transport==='node_https_v1'&&candidate.dispatch_started===true&&candidate.attempts_in_this_operation===1&&
       candidate.request_id===run.request_id&&candidate.operation_id===op.operation_id&&candidate.input_sha256===op.input_hash&&
       elapsed!==null&&candidate.elapsed_seconds===elapsed&&['ok','failed','timeout'].includes(candidate.status)&&
       researchSourceIdentity({method:'GET',url:candidate.url}).hash===op.input_hash,'direct_source_result_binding');
@@ -1015,6 +1020,33 @@ function directDispatchRecorded(db,operation){
  const entry=recorded.get(operation);
  const prepared=entry&&JSON.parse(Buffer.from(entry.bytes)).action==='direct_source_prepare';
  return !!((entry&&!prepared)||recorded.get(sourceStartId(operation)));
+}
+// Authoritative start evidence is written by the host, not by the archived worker result.
+function consumedDirectWork(db,run,op,result){
+ const read=db.prepare('SELECT bytes,result FROM research_control_commands WHERE request_id=? AND command_id=?');
+ try{
+  const staged=op.kind==='source'&&!!directSourcePreparation(db,op.operation_id);
+  const row=read.get(run.request_id,staged?sourceStartId(op.operation_id):op.operation_id);
+  if(!row)return false;
+  const command=JSON.parse(Buffer.from(row.bytes)), receipt=JSON.parse(row.result);
+  const reservation=read.get(run.request_id,command.command_id);
+  if(!reservation||JSON.parse(Buffer.from(reservation.bytes)).action!=='reserve')return false;
+  const grant=JSON.parse(reservation.result);
+  const expectedHash=digest(JSON.stringify({type:'control_observed',result:grant})+'\n');
+  return command.action===(staged?'direct_source_start':'direct_dispatch')&&command.request_id===run.request_id&&
+   command.operation_id===op.operation_id&&command.receipt_hash===expectedHash&&
+   receipt.status==='dispatch_consumed'&&receipt.command_id===command.command_id&&
+   receipt.operation_id===op.operation_id&&receipt.receipt_hash===expectedHash&&
+   receipt.kind===op.kind&&receipt.key===op.operation_key&&receipt.input_sha256===op.input_hash&&
+   grant.dispatch_granted===true&&grant.direct_grant?.transport==='t4_direct_control_v1'&&
+   (op.kind!=='source'||staged===(grant.direct_grant.source_dispatch_version===DIRECT_SOURCE_DISPATCH_VERSION))&&
+   grant.run?.owner_id===op.owner_id&&grant.run.epoch===op.epoch&&
+   grant.operations?.some(member=>member.operation_id===op.operation_id&&member.kind===op.kind&&
+    member.key===op.operation_key&&member.input_sha256===op.input_hash)&&
+   result.request_id===run.request_id&&result.operation_id===op.operation_id&&result.input_sha256===op.input_hash&&
+   (result.grant_command_id===undefined||result.grant_command_id===command.command_id)&&
+   (op.kind!=='model'||result.stage===op.operation_key);
+ }catch{return false;}
 }
 function directSourceExpiry(db,operation){
  return db.prepare('SELECT request_id,result FROM research_control_commands WHERE command_id=?')
