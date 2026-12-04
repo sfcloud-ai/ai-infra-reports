@@ -1063,7 +1063,7 @@ function directSourceArtifactsValid(db,op,result,stored){
   const body=stored.files.find(file=>file.path===path);
   if(result.status!=='ok')return !body&&result.body_sha256===undefined&&
    (result.content_sha256===undefined||result.content_sha256===digest(Buffer.alloc(0)));
-  return !!body&&body.data.length>0&&body.data.length===result.bytes&&result.body_sha256===body.sha256&&
+  return !!body&&(body.data.length>0||result.transport===undefined)&&body.data.length===result.bytes&&result.body_sha256===body.sha256&&
    (result.transport===undefined&&result.content_sha256===undefined||result.content_sha256===body.sha256);
  }
  return ['response.body.bin','response.headers.bin'].every(name=>{

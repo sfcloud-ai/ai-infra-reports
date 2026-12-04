@@ -2518,7 +2518,7 @@ test('T4 atomically consumes a reserve grant and treats lost acknowledgement as 
  }finally{s.close();}
 });
 for(const [kind,format] of [['source','versioned'],['source','unversioned'],['source','single-step'],
- ['source','original-success'],['source','original-failure'],['source','unhashed-failure'],['model','model']]){
+ ['source','original-success'],['source','original-empty-success'],['source','original-failure'],['source','unhashed-failure'],['model','model']]){
 test('direct '+format+' cannot settle measured work without its consumed host grant',async()=>{
  const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
  const s=setup();
@@ -2540,7 +2540,7 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
    receipt_hash:researchCommandReceipt(s.db,id,reservation.command_id).original_grant_receipt_sha256};
   let archiveHead=null;
   const attempt=(grantCommandId)=>{
-   const body=Buffer.from('ok'),headers=Buffer.alloc(0),bodyHash=digest(body);
+   const body=Buffer.from(format==='original-empty-success'?'':'ok'),headers=Buffer.alloc(0),bodyHash=digest(body);
    const result={request_id:id,operation_id:op.operation_id,input_sha256:op.input_sha256,
     grant_command_id:grantCommandId,status:'ok',elapsed_seconds:1,body_sha256:bodyHash,
     ...(kind==='model'?{stage:'editor'}:{url:op.input.url,transport:'node_https_v1',dispatch_started:true,
