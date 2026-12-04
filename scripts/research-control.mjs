@@ -487,7 +487,7 @@ function classifyStoredResult(db,run,op,cache){
   return {authenticated:true,outcome:'not_dispatched',archive_sha256:op.result_archive,file_sha256:op.result_file};
  }
  if(direct&&(!consumedDirectWork(db,run,op,result)||
-  op.kind==='source'&&(!directSourceResultBound(op,result,op.elapsed_seconds)||!directSourceArtifactsValid(db,op,result,decoded))))return null;
+  op.kind==='source'&&(!directSourceResultBound(db,op,result,op.elapsed_seconds)||!directSourceArtifactsValid(db,op,result,decoded))))return null;
  if(op.kind==='source' && decoded.files.some(f=>f.path===followupPath(op.operation_id))){
   const followup=archivedFollowup(decoded.files,result,file.data,op);
   if(!followup)return null;
@@ -931,7 +931,7 @@ function apply(db,c,now,config,commandHash,direct=false){
      if(op.kind==='model')need(['success','ok','partial','failed','timeout'].includes(candidate.stage_status??candidate.status),code);
     }
     if(direct&&op.kind==='source'&&candidate?.status!=='not_dispatched'){
-     need(directSourceResultBound(op,candidate,elapsed),'direct_source_result_binding');
+     need(directSourceResultBound(db,op,candidate,elapsed),'direct_source_result_binding');
      need(directSourceArtifactsValid(db,op,candidate,stored),'direct_source_result_artifact');
     }
     if(boundPdf)need(stored.files.some(f=>f.path===followupPath(op.operation_id)),'edition_migration_pdf_settlement');
@@ -1044,20 +1044,27 @@ function consumedDirectWork(db,run,op,result){
    (op.kind!=='model'||result.stage===op.operation_key);
  }catch{return false;}
 }
-function directSourceResultBound(op,result,elapsed){
- if(result?.transport!=='node_https_v1'||result.dispatch_started!==true||result.attempts_in_this_operation!==1||
-    elapsed===null||result.elapsed_seconds!==elapsed||!['ok','failed','timeout'].includes(result.status))return false;
+function legacySingleStepSource(db,op,result){
+ return result.artifacts===undefined&&!directSourcePreparation(db,op.operation_id);
+}
+function directSourceResultBound(db,op,result,elapsed){
+ if(!result||elapsed===null||result.elapsed_seconds!==elapsed||!['ok','failed','timeout'].includes(result.status))return false;
+ const current=result.transport==='node_https_v1'&&result.dispatch_started===true&&result.attempts_in_this_operation===1;
+ const original=legacySingleStepSource(db,op,result)&&result.transport===undefined&&
+  result.dispatch_started===undefined&&result.attempts_in_this_operation===undefined;
+ if(!current&&!original)return false;
  try{return researchSourceIdentity({method:'GET',url:result.url}).hash===op.input_hash;}
  catch{return false;}
 }
 function directSourceArtifactsValid(db,op,result,stored){
- if(!result.artifacts&&!directSourcePreparation(db,op.operation_id)){
+ if(legacySingleStepSource(db,op,result)){
   // The original single-step archiver kept only the successful body.
   const path='role-evidence/'+op.operation_id+'/body';
   const body=stored.files.find(file=>file.path===path);
-  if(result.status!=='ok')return !body&&result.body_sha256===undefined&&result.content_sha256===digest(Buffer.alloc(0));
-  return !!body&&body.data.length>0&&body.data.length===result.bytes&&
-   result.body_sha256===body.sha256&&result.content_sha256===body.sha256;
+  if(result.status!=='ok')return !body&&result.body_sha256===undefined&&
+   (result.content_sha256===undefined||result.content_sha256===digest(Buffer.alloc(0)));
+  return !!body&&body.data.length>0&&body.data.length===result.bytes&&result.body_sha256===body.sha256&&
+   (result.transport===undefined&&result.content_sha256===undefined||result.content_sha256===body.sha256);
  }
  return ['response.body.bin','response.headers.bin'].every(name=>{
   const descriptor=result.artifacts?.[name],body=stored.byHash.get(descriptor?.sha256)?.data;

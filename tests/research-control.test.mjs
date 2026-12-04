@@ -2517,7 +2517,8 @@ test('T4 atomically consumes a reserve grant and treats lost acknowledgement as 
   assert.throws(()=>consumeDirectDispatch(s.db,config,second,now+10),/direct_dispatch_fenced/);
  }finally{s.close();}
 });
-for(const [kind,format] of [['source','versioned'],['source','unversioned'],['source','single-step'],['model','model']]){
+for(const [kind,format] of [['source','versioned'],['source','unversioned'],['source','single-step'],
+ ['source','original-success'],['source','original-failure'],['source','unhashed-failure'],['model','model']]){
 test('direct '+format+' cannot settle measured work without its consumed host grant',async()=>{
  const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
  const s=setup();
@@ -2534,7 +2535,7 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
    s.db.prepare('UPDATE research_control_commands SET result=? WHERE command_id=?')
     .run(JSON.stringify(grant),reservation.command_id);
   }
-  const staged=kind==='source'&&format!=='single-step';
+  const staged=kind==='source'&&['versioned','unversioned'].includes(format);
   const dispatch={id,command_id:reservation.command_id,operation_id:op.operation_id,
    receipt_hash:researchCommandReceipt(s.db,id,reservation.command_id).original_grant_receipt_sha256};
   let archiveHead=null;
@@ -2547,12 +2548,23 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
       'response.body.bin':{bytes:body.length,sha256:bodyHash},
       'response.headers.bin':{bytes:headers.length,sha256:digest(headers)}}})};
    let packet;
-   if(format==='single-step'){
+   if(kind==='source'&&!staged){
     delete result.artifacts;
-    result.bytes=body.length;
+    const failed=format.endsWith('-failure');
+    if(format.startsWith('original-')){
+     delete result.transport;
+     delete result.dispatch_started;
+     delete result.attempts_in_this_operation;
+     delete result.content_sha256;
+    }
+    if(failed){
+     result.status='failed';
+     delete result.body_sha256;
+     delete result.content_sha256;
+    }else result.bytes=body.length;
     const bytes=Buffer.from(JSON.stringify(result)+'\n');
     const root='role-evidence/'+op.operation_id;
-    const files=[['result.json',bytes],['body',body]].map(([name,data])=>
+    const files=[['result.json',bytes],...(failed?[]:[['body',body]])].map(([name,data])=>
      ({path:root+'/'+name,sha256:digest(data),content_base64:data.toString('base64')}));
     const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
      request_id:id,report_date:DAY,previous_sha256:archiveHead,files}));
