@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {open,readFile,stat,unlink} from 'node:fs/promises';
 import {uptime} from 'node:os';
-import {isAbsolute} from 'node:path';
+import {dirname,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -176,7 +176,7 @@ export async function runDirectOperation(grantPath,timingPath,operation,run,opti
  const {authorize,context}=await authorizeDirectOperation(grantPath,timingPath,operation,options);
  authorize();
  // The trusted executor starts the actual fetch/model call synchronously here.
- return run(context);
+ return run(context,authorize);
 }
 function editorClockFields(context,wall){
  return {
@@ -186,17 +186,27 @@ function editorClockFields(context,wall){
   started_at:new Date(wall()).toISOString(),start_monotonic_ns:process.hrtime.bigint().toString()
  };
 }
+async function syncClockParent(path){
+ // Node cannot open a directory handle for fsync on Windows.
+ if(process.platform==='win32')return;
+ const directory=await open(dirname(path),'r');
+ try{await directory.sync();}
+ finally{await directory.close();}
+}
 async function finishEditorClock(id,stageStart,destination,wall){
  const bytes=await boundedFile(stageStart,32768), original=JSON.parse(bytes);
  need(original?.clock==='node_hrtime_v1'&&original.stage==='editor'&&original.request_id===id&&
   UUID.test(original.operation_id??'')&&/^[0-9]{1,20}$/.test(original.start_monotonic_ns??''),'editor_stage_clock_binding');
  const end=process.hrtime.bigint(), elapsed=Number(end-BigInt(original.start_monotonic_ns))/1e9;
  need(elapsed>0&&elapsed<=original.reserved_seconds,'editor_stage_clock_outside_grant');
+ const finished=wall(),wallElapsed=(finished-Date.parse(original.started_at))/1000;
+ need(wallElapsed>=0&&Math.abs(wallElapsed-elapsed)<=1,'editor_stage_clock_discontinuity');
  const timing={stage:'editor',request_id:id,operation_id:original.operation_id,stage_start_sha256:hash(bytes),
-  end_monotonic_ns:end.toString(),finished_at:new Date(wall()).toISOString(),elapsed_seconds:elapsed};
+  end_monotonic_ns:end.toString(),finished_at:new Date(finished).toISOString(),elapsed_seconds:elapsed};
  const file=await open(destination,'wx',0o600);
  try{await file.writeFile(JSON.stringify(timing)+'\n');await file.sync();}
  finally{await file.close();}
+ await syncClockParent(destination);
  return timing;
 }
 export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now){
@@ -238,18 +248,23 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   let startFile=null;
   let retryable=false;
   try{
-   return await runDirectOperation(grant,timing,operation,async context=>{
+   return await runDirectOperation(grant,timing,operation,async (context,authorize)=>{
     // Emit the sample from this successful claim, before allowing editing.
     if(startFile){
-     const started=editorClockFields(context,wall);
+     const {grant:originalGrant,...nativeDispatch}=context;
+     const started={...editorClockFields(context,wall),native_dispatch:nativeDispatch};
      await startFile.writeFile(JSON.stringify(started)+'\n');await startFile.sync();
+     authorize();
     }
     return {status:stage+'_dispatch_consumed',request_id:context.request_id,operation_id:operation,
      grant_command_id:context.command_id,input_sha256:context.input_sha256,
      receipt_sha256:context.receipt_hash,reserved_seconds:context.reserved_seconds,
      native_dispatch:context};
    },{host,request,monotonic,wall,
-    beforeClaim:editor?async()=>{startFile=await open(extra,'wx',0o600);}:undefined,
+    beforeClaim:editor?async()=>{
+     startFile=await open(extra,'wx',0o600);
+     await syncClockParent(extra);
+    }:undefined,
     expected:{kind:'model',key:stage,requestId:id,input_sha256:hash(bytes)}});
   }catch(error){
    retryable=!!startFile&&error instanceof DirectDispatchNotStarted;

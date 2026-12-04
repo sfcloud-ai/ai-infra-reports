@@ -377,8 +377,11 @@ for(const stage of ['editor','research'])test('interactive '+stage+' claim binds
    const startBytes=await readFile(stageStart),start=JSON.parse(startBytes);
    assert.equal(start.grant_revision,37);assert.equal(start.epoch,2);
    assert.equal(start.operation_id,op);assert.equal(start.input_sha256,digest(input));
-   const finish=await directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],
-    async()=>assert.fail('Local finish must not contact T4'));
+   assert.equal(start.native_dispatch.status,'dispatch_consumed');
+   const noRemote=async()=>assert.fail('Local finish must not contact T4');
+   await assert.rejects(directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],
+    noRemote,undefined,()=>Date.parse(start.started_at)+5000),/editor_stage_clock_discontinuity/);
+   const finish=await directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],noRemote);
    assert.equal(finish.stage_start_sha256,digest(startBytes));
    assert.deepEqual(JSON.parse(await readFile(stageFinish)),finish);
    assert.ok(finish.elapsed_seconds>0);

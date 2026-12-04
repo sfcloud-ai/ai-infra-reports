@@ -211,6 +211,8 @@ def application(root=ROOT, *, require_health=True):
     """独立读取服务身份与健康；既不载入凭据，也不打开业务账本。"""
     admin(CONFIG)
     config = json.loads(CONFIG.read_text())
+    if Path(config['control']) != root:
+        raise ValueError('configured_control_directory_changed')
     active_path = root / 'active.json'
     admin(active_path)
     active = json.loads(active_path.read_text())
@@ -241,7 +243,7 @@ def application(root=ROOT, *, require_health=True):
 
 def invoke(directory, commit):
     return subprocess.run(['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'tick'],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2200, cwd='/',
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2400, cwd='/',
                           env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit,
                                'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
@@ -257,6 +259,8 @@ def revalidate(directory):
 def blocked_ledger(root):
     admin(CONFIG)
     config = json.loads(CONFIG.read_text())
+    if Path(config['control']) != root:
+        raise ValueError('configured_control_directory_changed')
     return any((directory / 'active-ledger-blocked.json').exists()
                for directory in (root, Path(config['state'])))
 
@@ -341,11 +345,13 @@ def main():
     import fcntl
     if os.getuid() != 0 or sys.argv[1:] != ['tick']:
         raise ValueError('fixed_root_control_entry_only')
-    admin(ROOT, directory=True)
-    lock = os.open(ROOT / 'control-entry.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    admin(CONFIG)
+    root = Path(json.loads(CONFIG.read_text())['control'])
+    admin(root, directory=True)
+    lock = os.open(root / 'control-entry.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = execute(blocked=blocked_ledger)
+        result = execute(root, blocked=blocked_ledger)
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
         return result.returncode
