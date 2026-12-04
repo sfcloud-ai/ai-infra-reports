@@ -14,6 +14,21 @@ const assert = (condition, message) => { if (!condition) fail(message); };
 const object = (v, keys, name) => assert(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).sort().join() === [...keys].sort().join(), name + ": unexpected fields");
 const str = (s, max=1000) => typeof s === "string" && s.length > 0 && Buffer.byteLength(s) <= max && !/[\x00-\x1f\x7f<>]/.test(s);
 const id = s => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(s);
+// Event keys are evidence identities, never route or file names. Keep the
+// original arXiv identifier, including its decimal separator.
+const eventKey = s => id(s) || typeof s === "string" && s.length <= 80 &&
+  /^arxiv-[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?(?:-[a-z0-9]+)*$(?![\s\S])/.test(s);
+export const REPORT_EVENT_KEY_VERSION = 1;
+const REPORT_EVENT_KEY_WRITES_ENABLED = false;
+export function validReportEventKeys(entries){
+  return Array.isArray(entries) && entries.every(entry=>eventKey(entry?.event_key));
+}
+export function allowedReportEventKeyWrites(entries, previous = []){
+  if(!validReportEventKeys(entries)) return false;
+  if(REPORT_EVENT_KEY_WRITES_ENABLED) return true;
+  const retained = new Set(previous.map(entry=>entry.event_key));
+  return entries.every(entry=>!entry.event_key.includes('.') || retained.has(entry.event_key));
+}
 const sha = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 export function publicURL(value) {
   assert(str(value,2048), "invalid URL");
@@ -107,7 +122,7 @@ export function validateArchive(files, {checkIndex=true}={}) {
     const localIds=new Set();
     for(const e of r.entries) {
       object(e,["id","event_key","title","summary","source_urls","update_of","article_id"],"entry");
-      assert(id(e.id) && !localIds.has(e.id) && id(e.event_key) && str(e.title,300) && str(e.summary,1600) && articles.has(e.article_id),"entry identity/article");
+      assert(id(e.id) && !localIds.has(e.id) && eventKey(e.event_key) && str(e.title,300) && str(e.summary,1600) && articles.has(e.article_id),"entry identity/article");
       assert(Array.isArray(e.source_urls) && e.source_urls.length>0 && e.source_urls.length<=20,"entry evidence");
       const urls=[...new Set(e.source_urls.map(publicURL))].sort();
       const normalized={id:e.id,event_key:e.event_key,title:e.title,summary:e.summary,source_urls:urls,update_of:e.update_of,article_id:e.article_id};
@@ -138,16 +153,17 @@ export function validateArchive(files, {checkIndex=true}={}) {
   if(checkIndex) assert(files.get("reports/index.json")?.toString("utf8")===encoded,"index must match reports in the same commit");
   return {index,reports};
 }
-export function validateChange(base, head) {
-  if(base.has("reports/history.json") || head.has("reports/history.json")) return validateCurrentChange(base,head);
+export function validateChange(base, head, {admittedReportSha256}={}) {
+  if(base.has("reports/history.json") || head.has("reports/history.json")) return validateCurrentChange(base,head,admittedReportSha256);
 
-  validateArchive(base); const result=validateArchive(head);
+  const previous=validateArchive(base), result=validateArchive(head);
   for(const [p,b] of base) if(p!=="reports/index.json") assert(head.get(p)?.equals(b),"published reports are immutable");
   const added=[...head.keys()].filter(p=>!base.has(p) && p!=="reports/index.json");
   assert(added.length>0,"no new report");
   const dirs=new Set(added.map(p=>p.split("/").slice(0,3).join("/")));
   assert(dirs.size===1 && added.some(p=>p.endsWith("/report.json")),"one report revision per PR");
   const next=result.reports.find(r=>r.path===[...dirs][0]+'/');
+  requireAllowedEventKeyWrite(head,next,previous,admittedReportSha256);
   assert(next.revision===1||['1.1','1.2'].includes(next.schema_version),'New revisions require an explicit notification policy');
   return result;
 }
@@ -160,7 +176,7 @@ export function historyRows(files) {
   assert(h.schema_version==="1.0" && Array.isArray(h.entries) && h.entries.length<=100000,"history schema");
   for(const r of h.entries) {
     object(r,["id","event_key","date","revision","fingerprint","content_sha256"],"history entry");
-    assert(id(r.id)&&id(r.event_key)&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date+"T00:00:00Z").toISOString().slice(0,10)===r.date&&Number.isSafeInteger(r.revision)&&r.revision>=1&&sha(r.fingerprint)&&sha(r.content_sha256),"history entry values");
+    assert(id(r.id)&&eventKey(r.event_key)&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date+"T00:00:00Z").toISOString().slice(0,10)===r.date&&Number.isSafeInteger(r.revision)&&r.revision>=1&&sha(r.fingerprint)&&sha(r.content_sha256),"history entry values");
   }
   return h.entries;
 }
@@ -200,7 +216,7 @@ export function validateMigration(base,head) {
   assert(sameFiles(migrateArchive(base),head),"migration must exactly preserve latest snapshots and exported history");
   return validateArchive(head);
 }
-export function replaceCurrentReport(base,bundle) {
+export function replaceCurrentReport(base,bundle,options) {
   const head=new Map(base), incoming=[...bundle].filter(([p])=>p!=="reports/index.json");
   const metas=incoming.filter(([p])=>p.endsWith("/report.json"));assert(metas.length===1,"one report revision per PR");
   const [meta,bytes]=metas[0],r=JSON.parse(bytes),prefix=meta.slice(0,-11),dir="reports/"+r.date+"/";
@@ -209,9 +225,15 @@ export function replaceCurrentReport(base,bundle) {
   for(const p of head.keys())if(p.startsWith(dir))head.delete(p);
   for(const [p,b]of incoming)head.set(dir+p.slice(prefix.length),b);
   head.set("reports/history.json",exportedHistory(base));
-  reindexArchive(head);validateChange(base,head);return head;
+  reindexArchive(head);validateChange(base,head,options);return head;
 }
-function validateCurrentChange(base,head) {
+function requireAllowedEventKeyWrite(head,next,previous,admittedReportSha256) {
+  const reportBytes=head.get(next.path+'report.json');
+  assert(allowedReportEventKeyWrites(next.entries,previous.index.entries) ||
+    (admittedReportSha256!==undefined && digest(reportBytes)===admittedReportSha256),
+    "new dotted event key is not enabled");
+}
+function validateCurrentChange(base,head,admittedReportSha256) {
   assert(base.has("reports/history.json")&&head.has("reports/history.json"),"layout migration requires explicit migration validation");
   const previous=validateArchive(base), result=validateArchive(head);
   assert(head.get("reports/history.json").equals(exportedHistory(base)),"history must exactly extend validated base");
@@ -220,6 +242,7 @@ function validateCurrentChange(base,head) {
   const date=[...changed][0],old=previous.reports.find(r=>r.date===date),next=result.reports.find(r=>r.date===date);
   assert(next&&next.revision===(old?.revision||0)+1,"revisions must be consecutive");
   assert(completeEditionSnapshot(next,date),'Publication requires six complete topic pages');
+  requireAllowedEventKeyWrite(head,next,previous,admittedReportSha256);
   requireMaterialCompletion(old,next);
   if((next.page_delivery&&next.revision>1||old?.page_delivery)&&!replacesPageEdition(old,next)){
     if(next.revision_notice?.kind==='page_completion')validatePageProgressReport(old,next);

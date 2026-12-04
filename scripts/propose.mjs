@@ -21,19 +21,19 @@ function incomingFiles(bundle,expectedBase) {
  const route=PREFIX+"/pulls?state=all&head="+encodeURIComponent(REPOSITORY.split("/")[0]+":"+branch)+"&base=main&per_page=100";
  return {incoming,branch,route,expectedBase};
 }
-async function prepare(api,bundle,expectedBase) {
+async function prepare(api,bundle,expectedBase,options) {
  const plan=incomingFiles(bundle,expectedBase);
  let base;
  try {base=await snapshot(api,expectedBase);}catch(error){throw failure(error,"base_snapshot");}
  let head;
  try {
-  if(base.files.has("reports/history.json")) head=replaceCurrentReport(base.files,new Map(plan.incoming));
+  if(base.files.has("reports/history.json")) head=replaceCurrentReport(base.files,new Map(plan.incoming),options);
   else {head=new Map(base.files);for(const [p,b]of plan.incoming){if(base.files.has(p))throw invalid("Published paths cannot be reused","published_path");head.set(p,b);}}
  } catch(error) {if(error?.diagnostic)throw error;throw invalid("Report validation failed: unexpected path, invalid content or raster");}
  let result;
  try {
   head.set("reports/index.json",Buffer.from(json(validateArchive(head,{checkIndex:false}).index)));
-  result=validateChange(base.files,head);await validateRasters(head);
+  result=validateChange(base.files,head,options);await validateRasters(head);
  }catch {throw invalid("Report validation failed: unexpected path, invalid content or raster");}
  return {...plan,base,head,result};
 }
@@ -57,10 +57,10 @@ async function pulls(api,plan) {
  return found;
 }
 // Only repository reads, including when main moved or a merged branch vanished.
-export async function reconcileProposal(api,bundle,expectedBase) {
+export async function reconcileProposal(api,bundle,expectedBase,{admittedReportSha256}={}) {
  let plan,stage="reconcile_prepare";
  try {
-  plan=await prepare(api,bundle,expectedBase);
+  plan=await prepare(api,bundle,expectedBase,{admittedReportSha256});
   stage="reconcile_ref";const ref=await api.request("GET",PREFIX+"/git/ref/heads/"+plan.branch);
   stage="reconcile_pulls";const found=await pulls(api,plan);
   if(found.length){
@@ -78,13 +78,13 @@ export async function reconcileProposal(api,bundle,expectedBase) {
   throw failure(error,stage,false);
  }
 }
-export async function propose(api,bundle,expectedBase,{ready=false}={}) {
+export async function propose(api,bundle,expectedBase,{ready=false,admittedReportSha256}={}) {
  let stage="proposal_validation",uncertain=false;
  try {
   incomingFiles(bundle,expectedBase);
   stage="read_main";const main=await api.request("GET",PREFIX+"/git/ref/heads/main");
   if(main?.object?.sha!==expectedBase)throw invalid("Main moved; rebuild against the new base","main_moved");
-  stage="prepare";const plan=await prepare(api,bundle,expectedBase),{incoming,branch,head,base,result}=plan;
+  stage="prepare";const plan=await prepare(api,bundle,expectedBase,{admittedReportSha256}),{incoming,branch,head,base,result}=plan;
   stage="read_ref";const ref=await api.request("GET",PREFIX+"/git/ref/heads/"+branch);let commit;
  if(ref){stage="check_ref";commit=await exactCommit(api,plan,ref.object?.sha);}
   // A merged PR may outlive its branch. Do not recreate either before checking.

@@ -11,7 +11,7 @@ import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget,continuat
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
-import {canonicalRequestDate,reportDate,requireThat,decodeBundle} from './report-handoff.mjs';
+import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION} from './repository-research-inputs.mjs';
@@ -212,6 +212,10 @@ function publicationEvidence(db,run,plan,args,now,cache,page=false){
  const reportFiles=bundle.files.filter(f=>f.path.endsWith('/report.json'));
  let publicationReport;try{publicationReport=JSON.parse(Buffer.from(reportFiles[0].base64,'base64'));}catch{refuse('publication_json');}
  need(completeEditionSnapshot(publicationReport,run.report_date),'publication_requires_six_complete_topics');
+ try{requireReportEventKeyIntake(publicationReport);}catch(error){
+  if(error.researchPublicationRejection)refuse(error.researchPublicationRejection);
+  throw error;
+ }
  if(publicationReport.schema_version==='1.2'){
   need(pageAuthorityInstalled(db),'publication_page_authority_required');
   const prefix=`reports/${run.report_date}/`;

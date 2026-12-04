@@ -1,6 +1,6 @@
 // Data-only Slack transport. Archive and history validation still run in propose().
 import {pathToFileURL} from "node:url";
-import {readReports,digest,REPOSITORY} from "./archive.mjs";
+import {readReports,digest,REPOSITORY,allowedReportEventKeyWrites,validReportEventKeys} from "./archive.mjs";
 import {validateRasters} from "./rasters.mjs";
 import {verifyPublication,verifyPublicationUnchanged} from "./verify-publication.mjs";
 import {validateReportFields} from './revision-notice.mjs';
@@ -11,6 +11,17 @@ const HASH=/^[a-f0-9]{64}$/;
 export const REQUEST=/^[a-z0-9][a-z0-9-]{7,79}$/;
 const FILE=/^reports\/(\d{4}-\d\d-\d\d)\/(?:r([1-9]\d*)\/)?(report\.json|articles\/[a-z0-9][a-z0-9-]{0,79}\.md|assets\/[a-z0-9][a-z0-9-]{0,79}\.(png|jpg))$/;
 export function requireThat(ok,message){if(!ok)throw Error(message);}
+// This release reads dotted event keys, including during recovery, but admits
+// them only after a compatible reader is available as the production rollback.
+export function requireReportEventKeyIntake(report){
+ if(!validReportEventKeys(report.entries)){
+  throw Object.assign(Error('Invalid report event key'),{researchPublicationRejection:'publication_event_key_invalid'});
+ }
+ if(!allowedReportEventKeyWrites(report.entries)){
+  throw Object.assign(Error('New dotted event keys are not enabled'),
+   {researchPublicationRejection:'publication_event_key_write_disabled'});
+ }
+}
 export function isEditionPublicURL(url,edition){
  const match=/^(\d{4}-\d\d-\d\d)\/r[1-9]\d*$(?![\s\S])/.exec(edition);
  return !!match&&reportDate(match[1])&&(url===`https://sfcloud-ai.github.io/ai-infra-reports/${edition}/`||url===`https://sfcloud-ai.github.io/ai-infra-reports/${match[1]}/`);
