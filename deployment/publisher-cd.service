@@ -7,7 +7,7 @@ ConditionPathExists=/etc/ai-report-publisher-cd.json
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I -B /usr/local/lib/ai-report-publisher-cd/publisher_cd.py tick
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/ai-report-publisher-cd/control_entry.py tick
 UMask=0077
 TimeoutStartSec=40min
 Restart=no

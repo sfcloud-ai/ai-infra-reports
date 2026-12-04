@@ -1290,8 +1290,19 @@ def validate_active_ledger(control, database, current, *, settled=True):
             for marker in reversed(markers):
                 save(marker, block)
             raise
-        for marker in markers:
+        # Keep the trusted root marker until the worker-side deletion is
+        # durable. The same checker can retry safely after an interruption.
+        for marker in reversed(markers):
             marker.unlink(missing_ok=True)
+            sync_ledger_marker_directory(marker.parent)
+
+
+def sync_ledger_marker_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def validate_dotted_keys_before_drain(config, database, rollback, *, candidate_writes_dotted_keys):

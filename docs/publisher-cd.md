@@ -10,7 +10,7 @@
 
 ## 一次性主机接入
 
-管理员审查后安装固定的 `publisher_cd.py`、`publisher-cd.service` 和 `publisher-cd.timer`。固定入口本身不从应用仓库自动替换，也不自动修改权限、安全规则、运行时镜像或部署账号。应用 `scripts/publisher-service.mjs` 及 Publisher 业务模块随 release 更新。
+管理员在合入需要新版复验的候选之前，按 [控制程序接入步骤](../deployment/control-cd.md) 安装并核实固定的 `control_entry.py`、`publisher-cd.service` 和 `publisher-cd.timer`。已安装的旧单元可能直接运行 `publisher_cd.py`，首次更换入口必须经过主机授权和单独验收。固定入口本身不从应用仓库自动替换，也不自动修改权限、安全规则、运行时镜像或部署账号。应用 `scripts/publisher-service.mjs` 及 Publisher 业务模块随 release 更新。
 
 root 所有的 `/etc/ai-report-publisher-cd.json` 明确指定 `base`、`control`、`state`、`publisher_config`、`unit`、`node`、`git`、`image`、`uid`、`gid`、`validation_uid`。这些值从已核实的服务布局取得，不能来自 Slack 消息。`control` 是 root 私有目录，初始 `active.json` 只记录已验证的线上 `commit`。验证账号与生产账号必须分离，沿用已安装、按摘要固定的容器镜像和 Node/Git 运行时。
 

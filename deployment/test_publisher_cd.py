@@ -511,7 +511,8 @@ class LedgerTests(unittest.TestCase):
                              " VALUES('2','fenced','FB','b','fenced','{')")
         markers = [directory / 'active-ledger-blocked.json' for directory in (state, control)]
         with patch.object(cd, 'publisher_ledger_lock', side_effect=lambda db: closing(Mock())), \
-                patch.object(cd, 'atomic', side_effect=lambda path, data: path.write_bytes(data)):
+                patch.object(cd, 'atomic', side_effect=lambda path, data: path.write_bytes(data)), \
+                patch.object(cd, 'sync_ledger_marker_directory'):
             with self.assertRaises(json.JSONDecodeError):
                 cd.validate_active_ledger(control, self.database, "a" * 40)
             self.assertTrue(all(marker.exists() for marker in markers))
@@ -520,6 +521,15 @@ class LedgerTests(unittest.TestCase):
             self.assertTrue(all(marker.exists() for marker in markers))
             with connection(self.database) as database:
                 database.execute("UPDATE publisher_inbox SET diagnostic='{}' WHERE phase='fenced'")
+            original_unlink = Path.unlink
+            def interrupted(path, *args, **kwargs):
+                if path == markers[0]:
+                    raise PermissionError("simulated worker marker cleanup interruption")
+                return original_unlink(path, *args, **kwargs)
+            with patch.object(Path, 'unlink', interrupted):
+                with self.assertRaises(PermissionError):
+                    cd.validate_active_ledger(control, self.database, "a" * 40, settled=False)
+            self.assertTrue(all(marker.exists() for marker in markers))
             cd.validate_active_ledger(control, self.database, "a" * 40, settled=False)
             self.assertTrue(all(not marker.exists() for marker in markers))
             with self.assertRaises(cd.Deferred):
