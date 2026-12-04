@@ -18,6 +18,8 @@ ROOT = Path('/var/lib/ai-report-publisher-cd')
 CONFIG = Path('/etc/ai-report-publisher-cd.json')
 REPOSITORY = 'sfcloud-ai/ai-infra-reports'
 FILES = ('publisher_cd.py',)
+TICK_TIMEOUT_SECONDS = 2400
+PREPARATION_BUDGET_SECONDS = 1200
 SHA = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
 NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
@@ -243,7 +245,7 @@ def application(root=ROOT, *, require_health=True):
 
 def invoke(directory, commit):
     return subprocess.run(['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'tick'],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2400, cwd='/',
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TICK_TIMEOUT_SECONDS, cwd='/',
                           env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit,
                                'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
@@ -266,7 +268,7 @@ def blocked_ledger(root):
 
 
 def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api,
-            *, blocked=None, repair=revalidate):
+            *, blocked=None, repair=revalidate, preparation_deadline=None, clock=time.monotonic):
     before, directory = current_record(root)
     pending = root / 'control-pending.json'
     if pending.exists() or (root / 'pending.json').exists():
@@ -305,6 +307,11 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     target = verify_record(after, root)
     if observe(root) != baseline or (root / 'pending.json').exists():
         raise ValueError('application_changed_during_control_preparation')
+    # A late preparation must not reserve a durable invocation that cannot
+    # finish within the unit's remaining child and reconciliation budgets.
+    if preparation_deadline is not None and clock() >= preparation_deadline:
+        deferred = b'{"status":"deferred","reason":"insufficient_control_window"}\n'
+        return subprocess.CompletedProcess([], 0, deferred, b'')
     record = {'before': before, 'after': after, 'application_before': baseline, 'phase': 'prepared'}
     save(pending, record)
     save(root / 'control-release.json', after)
@@ -343,6 +350,7 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
 
 def main():
     import fcntl
+    preparation_deadline = time.monotonic() + PREPARATION_BUDGET_SECONDS
     if os.getuid() != 0 or sys.argv[1:] != ['tick']:
         raise ValueError('fixed_root_control_entry_only')
     admin(CONFIG)
@@ -351,7 +359,7 @@ def main():
     lock = os.open(root / 'control-entry.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = execute(root, blocked=blocked_ledger)
+        result = execute(root, blocked=blocked_ledger, preparation_deadline=preparation_deadline)
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
         return result.returncode

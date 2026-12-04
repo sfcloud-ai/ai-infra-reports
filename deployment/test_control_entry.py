@@ -73,6 +73,16 @@ class ControlTests(unittest.TestCase):
         self.run_candidate(lambda *args: self.result('deferred'))
         self.assertFalse((self.root / 'control-pending.json').exists())
 
+    def test_late_preparation_preserves_the_installed_controller_without_calling_child(self):
+        result = control.execute(self.root, prepare=lambda *args: self.new,
+                                 call=lambda *args: self.fail('late preparation must not call child'),
+                                 observe=lambda *args: dict(self.evidence),
+                                 read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}},
+                                 preparation_deadline=1200, clock=lambda: 1201)
+        self.assertEqual(json.loads(result.stdout)['reason'], 'insufficient_control_window')
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+
     def test_known_failure_or_application_rollback_blocks_the_same_candidate(self):
         for status, code in [('blocked', 1), ('rolled_back', 0)]:
             with self.subTest(status=status):
