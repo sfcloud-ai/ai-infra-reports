@@ -164,7 +164,7 @@ class ControlTests(unittest.TestCase):
                 raise ValueError('application_not_healthy')
             return dict(self.evidence)
         def call(*args):
-            marker.write_text('{}')
+            control.save(marker, {'commit': self.before, 'checker_commit': self.target, 'ledger_revalidation_version': 1})
             return self.result('blocked', 1)
         kwargs = dict(prepare=lambda *args: self.new, observe=observe,
                       read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}},
@@ -194,6 +194,8 @@ class ControlTests(unittest.TestCase):
         last = self.root / 'control-last-operation.json'
         control.save(last, {'before': self.old, 'after': self.new,
                             'phase': 'active_ledger_blocked_original_retained'})
+        control.save(self.root / 'active-ledger-blocked.json',
+                     {'commit': self.before, 'checker_commit': self.target, 'ledger_revalidation_version': 1})
         (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'file_changed'):
             control.execute(self.root, blocked=lambda root: True,
@@ -235,7 +237,26 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             control.source_tree(self.target, read)
 
+    def test_legacy_ledger_block_cannot_invoke_an_older_revalidator(self):
+        marker = self.root / 'active-ledger-blocked.json'
+        control.save(marker, {'commit': self.before})
+        with self.assertRaisesRegex(ValueError, 'versioned_checker_evidence'):
+            control.execute(self.root, blocked=lambda root: True,
+                            repair=lambda *args: self.fail('legacy marker invoked repair'))
+        self.assertTrue(marker.exists())
+
+    def test_entry_passes_verified_checker_identity_to_tick_and_repair(self):
+        directory = self.root / 'code' / self.target
+        with patch.object(control.subprocess, 'run') as run:
+            control.invoke(directory, self.target)
+            control.revalidate(directory)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs['env']['REPORT_CD_EXPECTED_SHA'], self.target)
+            self.assertEqual(call.kwargs['env']['REPORT_CD_LEDGER_REVALIDATION_VERSION'], '1')
+
     def test_blocked_ledger_revalidates_only_with_installed_controller(self):
+        control.save(self.root / 'active-ledger-blocked.json',
+                     {'commit': self.before, 'checker_commit': self.before, 'ledger_revalidation_version': 1})
         verified = []
         def repair(directory):
             verified.append(directory.name)

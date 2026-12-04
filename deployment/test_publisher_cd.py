@@ -525,6 +525,26 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(cd.Deferred):
                 cd.validate_active_ledger(control, self.database, "a" * 40)
 
+    def test_legacy_entry_or_marker_requires_verified_recovery(self):
+        version = {"REPORT_CD_EXPECTED_SHA": "b" * 40, "REPORT_CD_LEDGER_REVALIDATION_VERSION": "1"}
+        (self.root / "active.json").write_text(json.dumps({"commit": "a" * 40}))
+        marker = self.root / "active-ledger-blocked.json"
+        marker.write_text(json.dumps({"commit": "a" * 40}))
+        config = {"control": str(self.root), "state": str(self.root)}
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(cd.Deferred, "control_entry_requires_ledger_revalidation_upgrade"):
+                cd.verified_control_entry_checker()
+        with patch.dict(os.environ, version), patch.object(cd, 'admin_path'), \
+                patch.object(cd, 'validate_active_ledger') as verify:
+            with self.assertRaisesRegex(ValueError, "versioned_checker_evidence"):
+                cd.revalidate_blocked_ledger(config)
+            verify.assert_not_called()
+            self.assertTrue(marker.exists())
+            marker.write_text(json.dumps({"commit": "a"*40, "checker_commit": "b"*40,
+                                          "ledger_revalidation_version": 1}))
+            cd.revalidate_blocked_ledger(config)
+            verify.assert_called_once_with(self.root, self.database, "a" * 40, settled=False)
+
     def test_intake_exact_schema_and_scope_required_even_for_unsettled_snapshot(self):
         for sql in ['DROP TABLE publisher_inbox', 'DROP TABLE publisher_intake_scan',
                     'DELETE FROM publisher_intake_scan', "UPDATE publisher_intake_scan SET scope='invalid'",

@@ -1283,8 +1283,12 @@ def validate_active_ledger(control, database, current, *, settled=True):
         except (OSError, ValueError, sqlite3.DatabaseError):
             # Write the worker-visible copy first so a failure cannot leave it
             # unguarded. Its directory is private to the service.
+            block = {"commit": current}
+            checker = os.environ.get("REPORT_CD_EXPECTED_SHA", "")
+            if os.environ.get("REPORT_CD_LEDGER_REVALIDATION_VERSION") == "1" and SHA.fullmatch(checker):
+                block.update(ledger_revalidation_version=1, checker_commit=checker)
             for marker in reversed(markers):
-                save(marker, {"commit": current})
+                save(marker, block)
             raise
         for marker in markers:
             marker.unlink(missing_ok=True)
@@ -1314,6 +1318,14 @@ def revalidate_blocked_ledger(config):
         raise ValueError("cd_operation_requires_read_only_reconciliation")
     if not any((directory / "active-ledger-blocked.json").exists() for directory in (control, database.parent)):
         return {"status": "current", "commit": active["commit"]}
+    marker = control / "active-ledger-blocked.json"
+    checker = verified_control_entry_checker()
+    if not marker.is_file():
+        raise ValueError("ledger_repair_requires_versioned_checker_evidence")
+    admin_path(marker)
+    block = json.loads(marker.read_text())
+    if block != {"commit": active["commit"], "ledger_revalidation_version": 1, "checker_commit": checker}:
+        raise ValueError("ledger_repair_requires_versioned_checker_evidence")
     validate_active_ledger(control, database, active["commit"], settled=False)
     return {"status": "deferred", "reason": "active_ledger_revalidated_wait_for_health"}
 
@@ -1330,8 +1342,7 @@ def _tick(config):
     database = Path(config["state"]) / "handoff.sqlite"
     if ((control / "active-ledger-blocked.json").exists()
             or (database.parent / "active-ledger-blocked.json").exists()):
-        validate_active_ledger(control, database, current, settled=False)
-        raise Deferred("active_ledger_revalidated_wait_for_health")
+        raise Deferred("active_ledger_requires_verified_revalidation")
     if not health(config, current):
         raise Deferred("current_service_not_healthy")
     validate_active_ledger(control, database, current)
@@ -1635,6 +1646,13 @@ def run_admin(config, release, script, args, *, timeout=60):
     return outcome
 
 
+def verified_control_entry_checker():
+    checker = os.environ.get("REPORT_CD_EXPECTED_SHA", "")
+    if not SHA.fullmatch(checker) or os.environ.get("REPORT_CD_LEDGER_REVALIDATION_VERSION") != "1":
+        raise Deferred("control_entry_requires_ledger_revalidation_upgrade")
+    return checker
+
+
 def main():
     import fcntl
     args = sys.argv[1:]
@@ -1658,6 +1676,8 @@ def main():
                 print(json.dumps({"status": "deferred", "reason": "deployment_lock_busy"}))
                 return
         try:
+            if args == ["tick"] or revalidate:
+                verified_control_entry_checker()
             if revalidate:
                 result = revalidate_blocked_ledger(config)
             elif receipt:

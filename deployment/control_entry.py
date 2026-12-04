@@ -242,14 +242,16 @@ def application(root=ROOT, *, require_health=True):
 def invoke(directory, commit):
     return subprocess.run(['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'tick'],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2200, cwd='/',
-                          env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit})
+                          env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit,
+                               'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
 
 def revalidate(directory):
     return subprocess.run(
         ['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'revalidate-blocked-ledger'],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd='/',
-        env={'PATH': '/usr/bin:/bin', 'HOME': '/root'})
+        env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': directory.name,
+             'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
 
 def blocked_ledger(root):
@@ -266,6 +268,14 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     if pending.exists() or (root / 'pending.json').exists():
         raise ValueError('control_or_application_outcome_requires_reconciliation')
     if blocked is not None and blocked(root):
+        marker = root / 'active-ledger-blocked.json'
+        if not marker.is_file():
+            raise ValueError('ledger_repair_requires_versioned_checker_evidence')
+        admin(marker)
+        block = json.loads(marker.read_text())
+        if (not isinstance(block, dict) or block.get('ledger_revalidation_version') != 1 or
+                not isinstance(block.get('checker_commit'), str) or not SHA.fullmatch(block['checker_commit'])):
+            raise ValueError('ledger_repair_requires_versioned_checker_evidence')
         last = root / 'control-last-operation.json'
         if last.exists():
             admin(last)
@@ -276,6 +286,8 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
                 # The rollback controller may predate the revalidation command.
                 # Reuse the verified controller that performed the failed check.
                 directory = verify_record(record['after'], root)
+        if directory.name != block['checker_commit']:
+            raise ValueError('ledger_repair_checker_commit_differs')
         return repair(directory)
     ref = read('/git/ref/heads/main')['object']
     if ref.get('type') != 'commit' or not SHA.fullmatch(ref.get('sha', '')):
