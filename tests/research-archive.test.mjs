@@ -669,14 +669,23 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    status:'sent',phase:'complete',parts_total:2,parts_sent:2,images:[{file_id:'scheduled-poster',status:'sent',error:null}]};
   if(scenario==='legacy receipt'){
    const saved=state.get(id);
+   const calls=[];
    const onlyStatus=async(_config,request)=>{
+    calls.push(request.action);
     assert.deepEqual(request,{action:'status',request_id:id});return {status:'not_found'};
    };
    assert.equal(state.move(id,'receipt_sent','receipt_sent',{...saved.detail,validation_run_id:undefined}),true);
-   assert.equal((await advanceScheduledDelivery(state,config,onlyStatus)).phase,'reconcile_pending');
+   const gitBlocked=await advanceScheduledDelivery(state,config,onlyStatus);
+   assert.equal(gitBlocked.phase,'reconcile_pending');
+   assert.deepEqual(gitBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_git_gate_required',outcome:'not_started',retryable:false});
+   assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,gitBlocked.diagnostic);
    assert.equal(state.move(id,'receipt_sent','receipt_sent',saved.detail),true);
    setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
-   assert.equal((await advanceScheduledDelivery(state,config,onlyStatus)).phase,'reconcile_pending');
+   const editorBlocked=await advanceScheduledDelivery(state,config,onlyStatus);
+   assert.equal(editorBlocked.phase,'reconcile_pending');
+   assert.deepEqual(editorBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_editor_settlement_required',outcome:'not_started',retryable:false});
+   assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,editorBlocked.diagnostic);
+   assert.deepEqual(calls,['status','status']);
    assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
    const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
     assert.deepEqual(request,{action:'status',request_id:id});return delivery;

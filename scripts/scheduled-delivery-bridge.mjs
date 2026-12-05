@@ -38,6 +38,11 @@ function boundReceipt(result,binding){
 function deliveryStarted(result,binding){
  return boundReceipt(result,binding)&&(['sending','sent','unknown'].includes(result.status)||result.parts_sent>0);
 }
+function directAdmissionBlocked(code){
+ return Object.assign(Error('Direct scheduler admission blocked'),{
+  diagnostic:{stage:'scheduled_delivery',code,outcome:'not_started',retryable:false},
+ });
+}
 function earlierStartedRequest(db,day,revision){
  const rows=db.prepare("SELECT request_id,binding,result FROM scheduled_handoffs WHERE json_valid(binding) AND json_extract(binding,'$.report_date')=? AND phase IN ('observed','complete','superseded') ORDER BY (json_extract(result,'$.parts_sent')>0) DESC,poll_order DESC").all(day);
  for(const row of rows){
@@ -136,9 +141,12 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
     if(direct){
      // A terminal publication receipt can predate the current Git and
      // Editor checks. Reconcile existing relay results, but gate fresh writes.
-     requireThat(validPublisherSource(db,job,job.detail)&&Number.isSafeInteger(job.detail.validation_run_id)&&
-      job.detail.validation_run_id>0,'Direct scheduler admission requires the original Git gate');
-     if(bundle.report.revision===1)requireDirectInitialPublication(db,job);
+     if(!validPublisherSource(db,job,job.detail)||!Number.isSafeInteger(job.detail.validation_run_id)||
+      job.detail.validation_run_id<=0)throw directAdmissionBlocked('direct_git_gate_required');
+     if(bundle.report.revision===1){
+      try{requireDirectInitialPublication(db,job);}
+      catch{throw directAdmissionBlocked('direct_editor_settlement_required');}
+     }
     }
     // Same original bytes and ID only. The receiver transaction makes admission
     // idempotent; it cannot duplicate sends or replace an earlier binding.
