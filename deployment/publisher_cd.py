@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -17,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -685,7 +687,7 @@ def run(arguments, timeout=30, cwd=None):
     return result.stdout.decode().strip()
 
 
-def container(config, work, arguments, network="none", uid=None, extra=(), readonly=False, forward=False):
+def container(config, work, arguments, network="none", uid=None, extra=(), readonly=False, forward=False, probe=None):
     name = "report-cd-" + uuid.uuid4().hex
     user = str(config["validation_uid"] if uid is None else uid)
     group = str(config["gid"]) if uid == config["uid"] else user
@@ -700,15 +702,28 @@ def container(config, work, arguments, network="none", uid=None, extra=(), reado
         "PATH=/node/bin:/git/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp",
         "REPORT_GIT_BIN=/git/bin/git", "GIT_EXEC_PATH=/git/libexec/git-core", "NODE_ENV=test"] + arguments
     timeout = forward_timeout(900, reserve=30) if forward else 900
+    succeeded = False
     try:
-        return run(command, timeout=timeout)
+        result = run(command, timeout=timeout)
+        succeeded = True
+        return result
     except subprocess.TimeoutExpired:
         if forward and timeout < 900:
             raise ForwardDeadline("application_forward_deadline_expired") from None
         raise
     finally:
-        subprocess.run(["/usr/bin/docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=30, check=False)
+        try:
+            cleanup = subprocess.run(["/usr/bin/docker", "rm", "-f", name], capture_output=True, timeout=30, check=False)
+            cleanup_confirmed = (cleanup.returncode == 0 or succeeded
+                                 or cleanup.stderr.strip() == ("Error response from daemon: No such container: " + name).encode())
+        except subprocess.TimeoutExpired:
+            if not forward:
+                raise
+            cleanup_confirmed = False
+        if forward and not cleanup_confirmed:
+            save(probe / "cleanup-unconfirmed.json", {"container": name})
+            if succeeded:
+                raise Deferred("isolated_probe_cleanup_unconfirmed")
 
 
 def properties():
@@ -1032,6 +1047,20 @@ def compatibility(config, release, operation, expected, *, forward=False):
     """仅打开隔离的账本副本，不提供生产凭据或网络。"""
     probe = operation / ("probe-" + uuid.uuid4().hex)
     probe.mkdir(mode=0o700)
+    try:
+        return check_compatibility(config, release, probe, expected, forward=forward)
+    finally:
+        if forward and not (probe / "cleanup-unconfirmed.json").exists():
+            had_failure = sys.exc_info()[0] is not None
+            try:
+                shutil.rmtree(probe)
+            except OSError:
+                save(operation / ("cleanup-unconfirmed-" + probe.name + ".json"), {"probe": probe.name})
+                if not had_failure:
+                    raise Deferred("isolated_probe_cleanup_unconfirmed") from None
+
+
+def check_compatibility(config, release, probe, expected, *, forward=False):
     database = probe / "handoff.sqlite"
     with ledger_connection(Path(config["state"]) / "handoff.sqlite", forward=forward) as source:
         source.execute("BEGIN")
@@ -1048,7 +1077,7 @@ def compatibility(config, release, operation, expected, *, forward=False):
             # 副本先关闭 WAL；避免只读指纹检查留下 root 拥有的 WAL/SHM。
             if target.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
                 raise ValueError("isolated_copy_journal_not_reset")
-    copied_fingerprint = snapshot(database, forward=forward)
+    copied_fingerprint = forward_call(snapshot, database) if forward else snapshot(database)
     if expected is None:
         expected = copied_fingerprint
     elif copied_fingerprint != expected:
@@ -1115,8 +1144,9 @@ def compatibility(config, release, operation, expected, *, forward=False):
     script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));}finally{s.close();}"
     container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
               extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release),
-              forward=forward)
-    if snapshot(database, forward=forward) != expected:
+              forward=forward, probe=probe)
+    checked = forward_call(snapshot, database) if forward else snapshot(database)
+    if checked != expected:
         raise ValueError("automatic_state_migration_not_supported")
 
 
@@ -1162,6 +1192,57 @@ def check_backup_progress(*_):
     check_forward_deadline()
 
 
+def forward_result(channel, function, arguments):
+    with channel:
+        try:
+            channel.send(("ok", function(*arguments)))
+        except Deferred as error:
+            channel.send(("deferred", str(error)))
+        except (TimeoutError, urllib.error.URLError):
+            channel.send(("unavailable", "deployment_source_recheck_unavailable"))
+        except ValueError as error:
+            channel.send(("invalid", str(error)))
+        except Exception as error:
+            channel.send(("failed", type(error).__name__))
+
+
+def forward_call(function, *arguments):
+    """Bound read-only steps even while SQLite or networking is inside native code."""
+    if "REPORT_CD_FORWARD_UNTIL_NS" not in os.environ:
+        return function(*arguments)
+    forward_timeout(float("inf"), reserve=450)
+    ctx = multiprocessing.get_context("fork")
+    receive, send = ctx.Pipe(duplex=False)
+    worker = ctx.Process(target=forward_result, args=(send, function, arguments))
+    with receive, send:
+        worker.start()
+        send.close()
+        try:
+            if not receive.poll(forward_timeout(float("inf"), reserve=450)):
+                raise ForwardDeadline("application_forward_deadline_expired")
+            try:
+                status, result = receive.recv()
+            except EOFError as error:
+                raise Deferred("deployment_readback_unconfirmed") from error
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            worker.close()
+    if status == "ok":
+        return result
+    if status in ("deferred", "unavailable"):
+        raise Deferred(result)
+    raise ValueError(result)
+
+
+def recheck_candidate(current):
+    try:
+        return forward_call(select_candidate, current)
+    except (TimeoutError, urllib.error.URLError) as error:
+        raise Deferred("deployment_source_recheck_unavailable") from error
+
+
 def discard_undrained_release(operation, commit):
     staged_release = operation / "release"
     if (staged_release.resolve() != staged_release or not staged_release.is_dir()
@@ -1178,6 +1259,9 @@ def _tick(config):
     pending = control / "pending.json"
     if pending.exists():
         raise ValueError("cd_operation_requires_read_only_reconciliation")
+    if (next(control.glob("*-*/probe-*/cleanup-unconfirmed.json"), None) is not None
+            or next(control.glob("*-*/cleanup-unconfirmed-probe-*.json"), None) is not None):
+        raise Deferred("isolated_probe_cleanup_requires_reconciliation")
     current = active["commit"]
     if not health(config, current):
         raise Deferred("current_service_not_healthy")
@@ -1250,7 +1334,7 @@ def _tick(config):
         time.sleep(1)
     else:
         raise ValueError("publisher_drain_unconfirmed")
-    expected = snapshot(database, forward=True)
+    expected = forward_call(snapshot, database)
     record.update(phase="drained", state_sha256=expected)
     save(pending, record)
     check_forward_deadline()
@@ -1258,8 +1342,8 @@ def _tick(config):
     check_forward_deadline()
     compatibility(config, Path(old["WorkingDirectory"]), operation, expected, forward=True)
     check_forward_deadline()
-    if select_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
-        raise ValueError("drained_deployment_inputs_changed")
+    if recheck_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
+        raise Deferred("drained_deployment_inputs_changed")
     # Reserve the bounded systemd start and health checks before installing any candidate.
     forward_timeout(1, reserve=450)
     record["phase"] = "activation_intent"
@@ -1289,7 +1373,7 @@ def _tick(config):
     raise ValueError("publisher_health_requires_reconciliation")
 
 
-def recover_known_attempt(config, *, forward_deferred=False):
+def recover_known_attempt(config, *, deferral_reason=None):
     """本轮失败后先核对真实进程与落盘结果，再恢复兼容旧代码；不恢复数据库。"""
     control = Path(config["control"])
     pending = control / "pending.json"
@@ -1319,7 +1403,7 @@ def recover_known_attempt(config, *, forward_deferred=False):
     if status["MainPID"] != "0" or status["ActiveState"] not in ("inactive", "failed"):
         raise ValueError("rollback_drain_unconfirmed")
     resume_original = (record["phase"] == "drain_intent"
-                       or forward_deferred and record["phase"] == "drained")
+                       or deferral_reason is not None and record["phase"] == "drained")
     if resume_original and digest(unit) == record["before_unit_sha256"]:
         database = Path(config["state"]) / "handoff.sqlite"
         snapshot(database, settled=False)
@@ -1335,13 +1419,11 @@ def recover_known_attempt(config, *, forward_deferred=False):
             if (status["ActiveState"] == "active" and status["MainPID"] != "0"
                     and status["WorkingDirectory"] == str(before)
                     and health(config, record["before"], after=started_after, pid=status["MainPID"])):
-                reason = "work_arrived_during_drain"
-                if forward_deferred:
-                    reason = "application_forward_deadline_expired"
+                reason = deferral_reason or "work_arrived_during_drain"
                 record.update(phase="deferred_original_resumed", reason=reason)
                 save(operation / "completed.json", record)
                 pending.unlink()
-                if forward_deferred:
+                if deferral_reason is not None:
                     try:
                         discard_undrained_release(operation, record["target"])
                     except (OSError, ValueError):
@@ -1386,9 +1468,9 @@ def tick(config):
         raise ValueError("cd_operation_requires_read_only_reconciliation")
     try:
         return _tick(config)
-    except ForwardDeadline:
+    except Deferred as error:
         if pending.exists():
-            return recover_known_attempt(config, forward_deferred=True)
+            return recover_known_attempt(config, deferral_reason=str(error))
         raise
     except Exception:
         if pending.exists():

@@ -363,11 +363,38 @@ class ControlTests(unittest.TestCase):
         with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
                 patch.object(publisher.time, 'monotonic_ns', return_value=0), \
                 patch.object(publisher, 'run', side_effect=timed_out) as command, \
-                patch.object(publisher.subprocess, 'run') as cleanup:
+                patch.object(publisher.subprocess, 'run', return_value=publisher.subprocess.CompletedProcess([], 0)) as cleanup:
             with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
-                publisher.container(config, self.root, ['test'], forward=True)
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root)
         self.assertEqual(command.call_args.kwargs['timeout'], 70)
         self.assertEqual(cleanup.call_args.kwargs['timeout'], 30)
+
+    def test_probe_cleanup_timeout_preserves_the_forward_deadline(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
+                patch.object(publisher.time, 'monotonic_ns', return_value=0), \
+                patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(publisher, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker run', 70)), \
+                patch.object(publisher.subprocess, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker rm', 30)):
+            with self.assertRaises(publisher.ForwardDeadline):
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root)
+        marker = json.loads((self.root / 'cleanup-unconfirmed.json').read_text())
+        self.assertRegex(marker['container'], r'^report-cd-[a-f0-9]{32}$')
+
+    @unittest.skipUnless(os.name == 'posix', 'The CD forward worker uses fork on Linux')
+    def test_forward_worker_bounds_whole_read_and_reaps_it(self):
+        import time
+
+        deadline = time.monotonic_ns() + 450_100_000_000
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(deadline)}):
+            with self.assertRaises(publisher.ForwardDeadline):
+                publisher.forward_call(time.sleep, 60)
+        self.assertFalse(publisher.multiprocessing.active_children())
+
+    def test_candidate_recheck_timeout_defers_until_next_tick(self):
+        with patch.object(publisher, 'select_candidate', side_effect=TimeoutError('GitHub read timeout')):
+            with self.assertRaisesRegex(publisher.Deferred, 'deployment_source_recheck_unavailable'):
+                publisher.recheck_candidate(self.before)
 
     def test_expired_staging_releases_only_undrained_candidate(self):
         operation = self.root / 'operation'
