@@ -1122,6 +1122,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertEqual(list(destination.iterdir()), [])
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_work_arriving_during_staging_defers_without_stopping_original(self):
         before, target = "a" * 40, "b" * 40
         with connection(self.root / "handoff.sqlite") as ledger:
@@ -1144,6 +1145,7 @@ class StagingTests(unittest.TestCase):
         command.assert_not_called()
         self.assertFalse((self.root / "pending.json").exists())
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_failed_pre_activation_check_does_not_occupy_release_path(self):
         # 实际 stage 写入每轮私有目录；下一轮重做隔离检查，不复用不完整结果。
         before, target = "a" * 40, "b" * 40
@@ -1616,6 +1618,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'host_archive_native_claim_conflict'):
             cd.snapshot(self.database)
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_staged_source_authority_requires_compatible_candidate_and_rollback(self):
         self.install()
         current = 'c' * 40
@@ -1651,6 +1654,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             stage.assert_not_called()
         self.assertEqual(cd.snapshot(self.database), expected)
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_dotted_report_history_requires_compatible_candidate_and_rollback(self):
         self.install()
         current = "c" * 40
@@ -1686,9 +1690,11 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             stage.assert_not_called()
         self.assertEqual(cd.snapshot(self.database), expected)
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_dotted_report_arriving_during_stage_does_not_stop_original(self):
         self.assert_dotted_cutover_defers(publish_during_stage=True)
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_dotted_writer_requires_compatible_rollback_before_start(self):
         self.assert_dotted_cutover_defers(publish_during_stage=False)
 
@@ -1743,6 +1749,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
         self.assertFalse((self.root / "pending.json").exists())
         self.assertEqual(unit.read_text(), "original")
 
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
     def test_host_archive_requires_the_original_sqlite_guard_on_candidate_and_rollback(self):
         self.install()
         command = 'd1111111-1111-4111-8111-111111111111'

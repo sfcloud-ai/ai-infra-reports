@@ -12,8 +12,12 @@ test("publisher CD source, ledger and interrupted-deployment guards",()=>{
  assert.equal(result.status,0,result.stdout+result.stderr);
  assert.match(result.stderr,/\bOK\b/);
  if(process.platform==="win32"){
-   assert.match(result.stderr,/test_competing_deployment_and_activation_defer_without_mutating .* skipped 'Linux deployment lock'/);
-   assert.match(result.stderr,/\bOK \(skipped=1\)/);
+   const skipCounts={};
+   for(const [,reason] of result.stderr.matchAll(/ skipped '([^']+)'\s*$/gm)){
+     skipCounts[reason]=(skipCounts[reason]??0)+1;
+   }
+   assert.deepEqual(skipCounts,{"Linux atomic file flags":8,"Linux deployment lock":1,"Linux Publisher ledger lock":7});
+   assert.match(result.stderr,/\bOK \(skipped=16\)/);
  }else{
    assert.doesNotMatch(result.stderr,/skipped=/);
  }
