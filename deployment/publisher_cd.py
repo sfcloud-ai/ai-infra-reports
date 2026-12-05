@@ -1314,9 +1314,20 @@ def direct_publication_base_required(db):
             IS NOT NULL LIMIT 1""").fetchone() is not None
 
 
+def assert_no_active_direct_lease(source):
+    direct = source.execute("SELECT 1 FROM sqlite_master WHERE name='research_direct_archive_runs'").fetchone()
+    if direct and source.execute("""SELECT 1 FROM research_direct_archive_runs d
+        JOIN research_control_runs r USING(request_id)
+        LEFT JOIN jobs j ON j.id=r.request_id
+        WHERE r.lease_until>? AND coalesce(j.phase,'')!='receipt_sent' LIMIT 1""",
+        (time.time_ns() // 1_000_000,)).fetchone():
+        raise Deferred("direct_research_lease_active")
+
+
 def pre_drain_requirements(config, database, candidate_writes_dotted_keys):
     installed = json.loads(Path(config["publisher_config"]).read_text())
     with ledger_connection(database) as source:
+        assert_no_active_direct_lease(source)
         checked = set()
         if direct_publication_gate_required(source, installed):
             checked.add(DIRECT_PUBLICATION_GATE_CAPABILITY)
@@ -1465,13 +1476,7 @@ def validate_active_ledger(control, database, current, *, settled=True):
             snapshot(database, settled=settled, fingerprint=False, revalidate_settlement=not settled)
             if settled:
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
-                    direct = source.execute("SELECT 1 FROM sqlite_master WHERE name='research_direct_archive_runs'").fetchone()
-                    if direct and source.execute("""SELECT 1 FROM research_direct_archive_runs d
-                        JOIN research_control_runs r USING(request_id)
-                        LEFT JOIN jobs j ON j.id=r.request_id
-                        WHERE r.lease_until>? AND coalesce(j.phase,'')!='receipt_sent' LIMIT 1""",
-                        (time.time_ns() // 1_000_000,)).fetchone():
-                        raise Deferred("direct_research_lease_active")
+                    assert_no_active_direct_lease(source)
         except Deferred:
             raise
         except (OSError, ValueError, sqlite3.DatabaseError):

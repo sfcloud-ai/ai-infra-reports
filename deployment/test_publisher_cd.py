@@ -1702,7 +1702,11 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
     def test_capability_arriving_after_the_probe_stops_before_drain(self):
         self.assert_dotted_cutover_defers(publish_during_stage=False, publish_after_probe=True)
 
-    def assert_dotted_cutover_defers(self, *, publish_during_stage, publish_after_probe=False):
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
+    def test_reclaimed_direct_lease_after_the_probe_stops_before_drain(self):
+        self.assert_dotted_cutover_defers(publish_during_stage=False, lease_after_probe=True)
+
+    def assert_dotted_cutover_defers(self, *, publish_during_stage, publish_after_probe=False, lease_after_probe=False):
         import fcntl
         self.install()
         current = "c" * 40
@@ -1733,7 +1737,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             staged.mkdir()
             (staged / '.publisher-cd-release.json').write_text(json.dumps({'commit': candidate['commit']}))
             (operation / 'staged.json').write_text('preserve staged evidence')
-            return {"report_event_key_version": None if publish_during_stage or publish_after_probe else 1,
+            return {"report_event_key_version": None if publish_during_stage or publish_after_probe or lease_after_probe else 1,
                     "unit_sha256": cd.digest(unit),
                     "config_sha256": cd.digest(Path(config["publisher_config"]))}
 
@@ -1751,6 +1755,15 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             if publish_after_probe:
                 self.assertFalse(requirements)
                 retain_report()
+            if lease_after_probe:
+                self.assertFalse(requirements)
+                with connection(self.database) as database:
+                    database.execute(cd.DIRECT_RESEARCH_SCHEMA)
+                    request = 'morning-20261125-r1'
+                    now = cd.time.time_ns() // 1_000_000
+                    database.execute('INSERT INTO research_control_runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                     (request, '2026-11-25', b'{}', 'a' * 64, 'owner', 1, 1, now + 60000, now, 0, None, None, None))
+                    database.execute('INSERT INTO research_direct_archive_runs VALUES(?)', (request,))
 
         properties = {"ActiveState": "active", "MainPID": "77", "WorkingDirectory": str(original)}
         with patch.object(cd, "health", return_value=True), \
@@ -1762,7 +1775,12 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
                 patch.object(cd, "legacy_dependency_mount", return_value=[]), \
                 patch.object(cd, 'validate_rollback_capabilities', side_effect=probe), \
                 patch.object(cd, "container", side_effect=legacy_reader), patch.object(cd, "run") as run:
-            reason = 'publication_capabilities_changed_during_staging' if publish_after_probe else 'report_event_keys_require_manual_cutover'
+            if lease_after_probe:
+                reason = 'direct_research_lease_active'
+            elif publish_after_probe:
+                reason = 'publication_capabilities_changed_during_staging'
+            else:
+                reason = 'report_event_keys_require_manual_cutover'
             with self.assertRaisesRegex(cd.Deferred, reason):
                 cd.tick(config)
             run.assert_not_called()

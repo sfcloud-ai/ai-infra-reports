@@ -606,8 +606,14 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    await writeFile(liveConfig,JSON.stringify({...config,direct_cutover:directCutover,state_dir:dir,scheduled_delivery:scheduler}),{mode:0o600});
    const main=fileURLToPath(new URL('../scripts/direct-research-archive.mjs',import.meta.url));
    const call=spawnSync(process.execPath,[main,liveConfig,'submit',id,args.owner,String(args.epoch),args.permitId],{encoding:'utf8',timeout:15000});
-   assert.equal(call.status,0,call.stdout+call.stderr);
-   assert.equal(JSON.parse(call.stdout).already_admitted,true);
+   assert.equal(call.status,1,call.stdout+call.stderr);
+   assert.equal(JSON.parse(call.stdout).code,'direct_report_admission_disabled');
+   const historical=spawnSync(process.execPath,[main,liveConfig,'publication',id,uuid],{encoding:'utf8',timeout:15000});
+   assert.equal(historical.status,0,historical.stdout+historical.stderr);
+   const readback=JSON.parse(historical.stdout);
+   assert.equal(readback.status,'admitted');
+   assert.equal(readback.receipt_id,admit.receipt_id);
+   assert.equal(readback.bundle_sha256,digest(bundle));
    // An already populated ledger makes the isolated direct day reader await bundle decoding.
    const nextDay=spawnSync(process.execPath,[main,liveConfig,'day','morning-20261102-r1',uuid],{encoding:'utf8',timeout:15000});
    assert.equal(nextDay.status,0,nextDay.stdout+nextDay.stderr);
