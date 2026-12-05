@@ -680,12 +680,19 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    assert.deepEqual(gitBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_git_gate_required',outcome:'not_started',retryable:false});
    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,gitBlocked.diagnostic);
    assert.equal(state.move(id,'receipt_sent','receipt_sent',saved.detail),true);
+   db.exec('ALTER TABLE research_control_ops RENAME TO unavailable_control_ops');
+   try{
+    const unavailable=await advanceScheduledDelivery(state,config,onlyStatus);
+    assert.equal(unavailable.phase,'reconcile_pending');
+    assert.deepEqual(unavailable.diagnostic,{stage:'scheduled_delivery',code:'ERR_SQLITE_ERROR',outcome:'unknown',retryable:false,sqlite_errcode:1});
+    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,unavailable.diagnostic);
+   }finally{db.exec('ALTER TABLE unavailable_control_ops RENAME TO research_control_ops');}
    setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
    const editorBlocked=await advanceScheduledDelivery(state,config,onlyStatus);
    assert.equal(editorBlocked.phase,'reconcile_pending');
    assert.deepEqual(editorBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_editor_settlement_required',outcome:'not_started',retryable:false});
    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,editorBlocked.diagnostic);
-   assert.deepEqual(calls,['status','status']);
+   assert.deepEqual(calls,['status','status','status']);
    assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
    const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
     assert.deepEqual(request,{action:'status',request_id:id});return delivery;

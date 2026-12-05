@@ -396,9 +396,9 @@ export function permittedDirectReportBytes(db,runId,permit){
 export function requireDirectInitialPublication(db,job){
  const row=db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(job.id);
  const permit=row?.permit?JSON.parse(row.permit):null;
- requireThat(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
+ need(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
   validPublisherSource(db,job,job.detail)&&permittedDirectReportBytes(db,job.id,permit).equals(job.bytes),
-  'Direct publication settlement differs from admitted bundle');
+  'publication_editor_settlement_binding');
 }
 function nativeScope(db,run,input){
  need(!directResearchArchiveRun(db,run.request_id),'archive_transport_mismatch');
@@ -1122,7 +1122,10 @@ function consumedDirectWork(db,run,op,result){
    result.request_id===run.request_id&&result.operation_id===op.operation_id&&result.input_sha256===op.input_hash&&
    (result.grant_command_id===undefined||result.grant_command_id===command.command_id)&&
    (op.kind!=='model'||result.stage===op.operation_key);
- }catch{return false;}
+ }catch(error){
+  if(error instanceof SyntaxError||error instanceof TypeError)return false;
+  throw error;
+ }
 }
 function legacySingleStepSource(db,op,result){
  return result.artifacts===undefined&&!directSourcePreparation(db,op.operation_id);

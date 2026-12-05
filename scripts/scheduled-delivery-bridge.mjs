@@ -145,7 +145,10 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
       job.detail.validation_run_id<=0)throw directAdmissionBlocked('direct_git_gate_required');
      if(bundle.report.revision===1){
       try{requireDirectInitialPublication(db,job);}
-      catch{throw directAdmissionBlocked('direct_editor_settlement_required');}
+      catch(error){
+       if(!error?.researchControlCode)throw error;
+       throw directAdmissionBlocked('direct_editor_settlement_required');
+      }
      }
     }
     // Same original bytes and ID only. The receiver transaction makes admission
