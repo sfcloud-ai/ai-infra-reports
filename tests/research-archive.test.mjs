@@ -687,12 +687,27 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
     assert.deepEqual(unavailable.diagnostic,{stage:'scheduled_delivery',code:'ERR_SQLITE_ERROR',outcome:'unknown',retryable:false,sqlite_errcode:1});
     assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,unavailable.diagnostic);
    }finally{db.exec('ALTER TABLE unavailable_control_ops RENAME TO research_control_ops');}
+   const assertEditorBlocked=async()=>{
+    const result=await advanceScheduledDelivery(state,config,onlyStatus);
+    assert.equal(result.phase,'reconcile_pending');
+    assert.deepEqual(result.diagnostic,{stage:'scheduled_delivery',code:'direct_editor_settlement_required',outcome:'not_started',retryable:false});
+    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,result.diagnostic);
+   };
+   db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run('{"permit_id":',id);
+   await assertEditorBlocked();
+   setPermit(permit);
+   const writeArchive=db.prepare('UPDATE research_archives SET bytes=? WHERE request_id=? AND hash=?');
+   const originalArchive=db.prepare('SELECT bytes FROM research_archives WHERE request_id=? AND hash=?').get(id,editorArchive).bytes;
+   const corrupted=JSON.parse(Buffer.from(originalArchive));
+   corrupted.files[0].content_base64=Buffer.from('Changed Editor stage result').toString('base64');
+   writeArchive.run(Buffer.from(JSON.stringify(corrupted)),id,editorArchive);
+   await assertEditorBlocked();
+   writeArchive.run(Buffer.concat([Buffer.from(originalArchive),Buffer.from('\n')]),id,editorArchive);
+   await assertEditorBlocked();
+   writeArchive.run(originalArchive,id,editorArchive);
    setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
-   const editorBlocked=await advanceScheduledDelivery(state,config,onlyStatus);
-   assert.equal(editorBlocked.phase,'reconcile_pending');
-   assert.deepEqual(editorBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_editor_settlement_required',outcome:'not_started',retryable:false});
-   assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,editorBlocked.diagnostic);
-   assert.deepEqual(calls,['status','status','status']);
+   await assertEditorBlocked();
+   assert.deepEqual(calls,Array(6).fill('status'));
    assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
    const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
     assert.deepEqual(request,{action:'status',request_id:id});return delivery;

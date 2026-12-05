@@ -388,14 +388,17 @@ export function permittedReportBytes(db,runId,permit){
  need(file,'publication_bytes_missing');return file.data;
 }
 export function permittedDirectReportBytes(db,runId,permit){
- const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(runId),cache=commandCache();
+ const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(runId);
+ const cache=commandCache({publicationReadback:true});
  const {bundle,audit}=readPublicationBytes(db,run,permit,cache);
  requireEditorPublication(db,run,permit,bundle,audit,cache);
  return permittedReportBytes(db,runId,permit);
 }
 export function requireDirectInitialPublication(db,job){
  const row=db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(job.id);
- const permit=row?.permit?JSON.parse(row.permit):null;
+ let permit;
+ try{permit=row?.permit?JSON.parse(row.permit):null;}
+ catch{refuse('publication_editor_settlement_binding');}
  need(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
   validPublisherSource(db,job,job.detail)&&permittedDirectReportBytes(db,job.id,permit).equals(job.bytes),
   'publication_editor_settlement_binding');
@@ -445,14 +448,24 @@ function nativePredecessor(db,run,op){
 }
 // Acknowledgement confirms storage, not success. Classify only original stored bytes.
 // Disposable for one synchronous command/read only; SQLite remains authoritative.
-function commandCache(){return {archiveKey:null,archive:null,classifications:new Map()};}
+function commandCache({publicationReadback=false}={}){
+ return {archiveKey:null,archive:null,classifications:new Map(),publicationReadback};
+}
 function commandArchive(db,requestId,hash,cache){
  const key=JSON.stringify([requestId,hash]);
  if(cache.archiveKey===key)return cache.archive;
  // Release the previous decoded body before fetching another bounded archive.
  cache.archive=null;cache.archiveKey=null;
  const row=db.prepare('SELECT bytes FROM research_archives WHERE request_id=? AND hash=?').get(requestId,hash);
- const original=row?decodeResearchArchive(Buffer.from(row.bytes)):null;
+ let original=null;
+ if(row){
+  try{original=decodeResearchArchive(Buffer.from(row.bytes));}
+  catch(error){
+   if(!cache.publicationReadback)throw error;
+   refuse('stored_research_archive_binding');
+  }
+  if(cache.publicationReadback)need(original.hash===hash&&original.value.request_id===requestId,'stored_research_archive_binding');
+ }
  // Never retain the envelope's base64 strings alongside decoded file bytes.
  const decoded=original?{files:original.files}:null;
  if(decoded){decoded.byHash=new Map();for(const file of decoded.files)if(!decoded.byHash.has(file.sha256))decoded.byHash.set(file.sha256,file);}
