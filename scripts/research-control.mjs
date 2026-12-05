@@ -261,8 +261,15 @@ function requireEditorPublication(db,run,args,bundle,audit,cache){
  const original=member('ai-brief-bundle.json'),stage=member('stage-result.json'),signoff=member('checks/independent-fact-review.json');
  const request=member('editor-review-request.json'),draft=member('draft.json');
  need(original?.sha256===args.bundle_sha256&&stage?.sha256===op.result_file&&signoff?.sha256===proof.signoff_sha256&&request&&draft,code);
- let result,signed;
- try{result=JSON.parse(stage.data);signed=JSON.parse(signoff.data);}catch{refuse(code);}
+ let result,signed,review;
+ try{result=JSON.parse(stage.data);signed=JSON.parse(signoff.data);review=JSON.parse(request.data);}catch{refuse(code);}
+ const grantId=result?.grant_command_id;
+ need(string(grantId,UUID)&&consumedDirectWork(db,run,op,result),code);
+ const grant=researchCommandReceipt(db,run.request_id,grantId).original_result?.run;
+ const signedGrant=signed?.editor_grant;
+ need(grant?.epoch===op.epoch&&result.epoch===grant.epoch&&Number.isSafeInteger(grant.revision)&&
+  result.revision===grant.revision&&signedGrant?.epoch===grant.epoch&&signedGrant.grant_revision===grant.revision&&
+  signedGrant.grant_command_id===grantId&&signedGrant.input_sha256===op.input_hash,code);
  const started=researchMicros(result?.started_at),approved=researchMicros(signed?.signed_at),finished=researchMicros(result?.finished_at);
  need(started!==null&&approved!==null&&finished!==null&&started<=approved&&approved<=finished,code);
  editorClockSettlement(db,run.request_id,op,result,stored);
@@ -277,14 +284,18 @@ function requireEditorPublication(db,run,args,bundle,audit,cache){
   result.output_sha256===draft.sha256&&audit.inputs?.draft_sha256===draft.sha256&&binds(attestation,signoff)&&
   signed?.type==='in_stage_independent_fact_check'&&signed.decision==='facts_approved'&&signed.request_id===run.request_id&&
   signed.editor_operation_id===op.operation_id&&binds(exactCandidate?.['ai-brief-bundle.json'],original)&&
-  binds(exactCandidate?.['editor-review-request.json'],request)&&binds(exactCandidate?.['draft.json'],draft),code);
- need(Array.isArray(signed.publication_members)&&signed.publication_members.length===bundle.files.length&&
-  signed.publication_members.every(f=>f&&typeof f.publication_path==='string'),code);
- const sizes=new Map(signed.publication_members.map(f=>[f.publication_path,f]));
- need(sizes.size===bundle.files.length&&bundle.files.every(f=>{
-  const item=sizes.get(f.path),bytes=Buffer.from(f.base64,'base64');
-  return item?.sha256===f.sha256&&item.bytes===bytes.length&&digest(bytes)===item.sha256;
- }),code);
+  binds(exactCandidate?.['editor-review-request.json'],request)&&binds(exactCandidate?.['draft.json'],draft)&&
+  review?.stage==='editor'&&review.review_type===signed.type&&review.request_id===run.request_id&&
+  review.operation_id===op.operation_id&&binds(review.bundle,original)&&binds(review.draft,draft),code);
+ for(const members of [signed.publication_members,review.files]){
+  need(Array.isArray(members)&&members.length===bundle.files.length&&
+   members.every(f=>f&&typeof f.publication_path==='string'),code);
+  const sizes=new Map(members.map(f=>[f.publication_path,f]));
+  need(sizes.size===bundle.files.length&&bundle.files.every(f=>{
+   const item=sizes.get(f.path),bytes=Buffer.from(f.base64,'base64');
+   return item?.sha256===f.sha256&&item.bytes===bytes.length&&digest(bytes)===item.sha256;
+  }),code);
+ }
 }
 
 function publicationEvidence(db,run,plan,args,now,cache,page=false){

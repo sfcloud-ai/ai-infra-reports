@@ -477,7 +477,8 @@ test('Linux direct archive CLI locks the existing ledger and resolves a discarde
 });
 
 
-test('direct publication admits only the existing permitted bytes and records Pages proof locally',async()=>{
+for(const badReview of [null,'wrong grant','wrong request member'])test(
+ badReview?`direct publication refuses a rehashed review with ${badReview}`:'direct publication admits only the existing permitted bytes and records Pages proof locally',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'direct-publication-cli-')), dbPath=join(dir,'handoff.sqlite');
  const state=setup(dbPath),db=state.db,auth={request_id:id,owner_id:fixtureOwner,epoch:1};
  try{
@@ -495,15 +496,21 @@ test('direct publication admits only the existing permitted bytes and records Pa
   assert.equal(grant.status,'committed',grant.code);
   consumeDirectDispatch(db,config,{id,command_id:reserveCmd.command_id,operation_id:editor,
    receipt_hash:researchCommandReceipt(db,id,reserveCmd.command_id).original_grant_receipt_sha256},now+1);
-  const reviewRequest=Buffer.from(JSON.stringify({request_id:id,operation_id:editor}));
   const draft=files.get(reportPath),draftHash=digest(draft);
+  const members=[...files].map(([publication_path,raw])=>({publication_path,...descriptor(raw)}));
+  const reviewRequest=Buffer.from(JSON.stringify({stage:'editor',review_type:'in_stage_independent_fact_check',
+   request_id:id,operation_id:editor,bundle:descriptor(bundle),draft:descriptor(draft),
+   files:badReview==='wrong request member'?members.map((f,index)=>index===0?{...f,sha256:'0'.repeat(64)}:f):members}));
   const signoff=Buffer.from(JSON.stringify({type:'in_stage_independent_fact_check',decision:'facts_approved',request_id:id,editor_operation_id:editor,
+   editor_grant:{epoch:grant.run.epoch,grant_revision:grant.run.revision,
+    grant_command_id:badReview==='wrong grant'?randomUUID():reserveCmd.command_id,input_sha256:input_hash},
    signed_at:new Date(now+1).toISOString(),
    exact_candidate:{'ai-brief-bundle.json':descriptor(bundle),'editor-review-request.json':descriptor(reviewRequest),'draft.json':descriptor(draft)},
-   publication_members:[...files].map(([publication_path,raw])=>({publication_path,...descriptor(raw)}))}));
+   publication_members:members}));
   const stage=Buffer.from(JSON.stringify({stage:'editor',stage_status:'ok',status:'ok',dispatch_started:true,request_id:id,operation_id:editor,elapsed_seconds:1,reserved_seconds:90,
    started_at:new Date(now).toISOString(),finished_at:new Date(now+2).toISOString(),
-   input_sha256:input_hash,grant_command_id:reserveCmd.command_id,bundle_sha256:hash,draft_sha256:draftHash,output_sha256:draftHash,
+   input_sha256:input_hash,epoch:grant.run.epoch,revision:grant.run.revision,grant_command_id:reserveCmd.command_id,
+   bundle_sha256:hash,draft_sha256:draftHash,output_sha256:draftHash,
    independent_fact_check:descriptor(signoff)}));
   let lastArchive=null;
   const save=(items)=>{
@@ -536,6 +543,12 @@ test('direct publication admits only the existing permitted bytes and records Pa
    const permitBytes=fixtureCommand(state,config,'permit',{archive_sha256,bundle_sha256:digest(bytes),audit_sha256:digest(audit)});
    return executeDirectResearchControl(db,config,permitBytes,now,{publicationCheck:await preparePublicationCheck(db,permitBytes)});
   };
+  if(badReview){
+   assert.equal((await permitFor(bundle)).code,'publication_editor_signoff_binding');
+   assert.equal(db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id).permit,null);
+   assert.equal(state.get(id),null);
+   return;
+  }
   const prefix=reportPath.slice(0,-'report.json'.length);
   const article=report.articles[0].id;
   const poster=report.poster;
@@ -577,8 +590,9 @@ test('direct publication admits only the existing permitted bytes and records Pa
   await assert.rejects(submitDirectReport(db,config,args,()=>assert.fail('no outbound write'),()=>now,
    async()=>({...checked,validation_run_id:undefined})),/through the Git gate/);
   assert.equal(state.get(id),null);
-  const admit=await submitDirectReport(db,config,args,inspect,()=>now,async(items,base)=>{
-   assert.deepEqual(items,files);assert.equal(base,'a'.repeat(40));return checked;
+  const admit=await submitDirectReport(db,config,args,inspect,()=>now,async(items,base,_identity,options)=>{
+   assert.deepEqual(items,files);assert.equal(base,'a'.repeat(40));
+   assert.equal(options.admittedReportSha256,draftHash);return checked;
   });
   assert.equal(admit.phase,'pr_open');
   if(process.platform==='linux'&&process.getuid()>0){
@@ -632,6 +646,12 @@ test('direct publication admits only the existing permitted bytes and records Pa
   const io={verify:async(merged,candidate)=>verifyReportPublication(merged,candidate,site.fetcher),
    receipt:()=>assert.fail('Direct publication must not post a Slack receipt'),now:()=>now};
   await advanceHandoff(state,id,io,DAY);
+  assert.equal(state.get(id).phase,'verified');
+  setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+  await assert.rejects(advanceHandoff(state,id,io,DAY),/publication_editor_signoff_binding/);
+  assert.deepEqual(await advanceScheduledDelivery(state,config,()=>assert.fail('Unconfirmed direct job cannot reach the scheduler')),{phase:'idle'});
+  assert.equal(state.db.prepare('SELECT count(*) n FROM scheduled_handoffs').get().n,0);
+  setPermit(permit);
   await advanceHandoff(state,id,io,DAY);
   const status=directReportStatus(db,id);
   assert.equal(status.phase,'receipt_sent');
@@ -639,6 +659,9 @@ test('direct publication admits only the existing permitted bytes and records Pa
   assert.equal(status.report_commit,commit);
   assert.equal(status.proof.poster_sha256,digest(files.get(prefix+poster)));
   assert.equal(status.proof.bundle_sha256,hash);
+  const finalJob=state.get(id);
+  assert.equal(state.move(id,'receipt_sent','receipt_sent',{...finalJob.detail,publication_base_sha:'7'.repeat(40)}),true);
+  assert.equal(directReportStatus(db,id).publication_base_sha,'7'.repeat(40));
   const delivery={request_id:id,report_date:DAY,report_commit:commit,bundle_sha256:hash,
    status:'sent',phase:'complete',parts_total:2,parts_sent:2,images:[{file_id:'scheduled-poster',status:'sent',error:null}]};
   let checks=0;

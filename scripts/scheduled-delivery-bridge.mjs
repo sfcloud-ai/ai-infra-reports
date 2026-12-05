@@ -89,7 +89,11 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
  let manualPending;
  const candidates=db.prepare("SELECT j.id FROM jobs j LEFT JOIN scheduled_handoffs h ON h.request_id=j.id WHERE j.phase IN ('verified','sending','receipt_unknown','receipt_sent') ORDER BY CASE WHEN h.request_id IS NULL THEN 0 ELSE 1 END, COALESCE(h.poll_order,0),j.source_ts").all();
  for(const {id}of candidates){
-  const job=state.get(id),bundle=await decodeBundle(job.bytes);
+  const job=state.get(id);
+  // The direct worker validates the original Editor settlement and Git gate
+  // before recording the receipt. A saved Pages proof alone cannot admit it.
+  if(job.detail.intake_transport==='t4_direct_publication_v1'&&job.phase!=='receipt_sent')continue;
+  const bundle=await decodeBundle(job.bytes);
   if(bundle.report.date<c.activation_date)continue;
   requireThat(job.detail.proof?.publication_status==='verified'&&job.detail.proof.bundle_sha256===job.hash&&job.detail.proof.commit===job.detail.commit,'Actual published source required before scheduling');
   const binding=JSON.stringify({request_id:id,report_date:bundle.report.date,report_commit:job.detail.commit,bundle_sha256:job.hash});
