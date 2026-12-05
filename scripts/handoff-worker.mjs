@@ -4,6 +4,7 @@ import {permittedDirectReportBytes} from './research-control.mjs';
 import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
+export const DIRECT_PUBLICATION_GATE_RUNTIME_VERSION=1;
 const PR=new RegExp("^https://github.com/"+REPOSITORY+"/pull/([1-9][0-9]*)$");
 // An interrupted write must be reconciled before the original request advances.
 export async function advanceHandoff(state,id,io,schedulerActivation){
@@ -21,7 +22,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent'){
   const row=state.db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id);
   const permit=row?.permit?JSON.parse(row.permit):null;
-  requireThat(permit?.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
+  requireThat(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
    validPublisherSource(state.db,job,job.detail)&&permittedDirectReportBytes(state.db,id,permit).equals(job.bytes),
    'Direct publication settlement differs from admitted bundle');
  }

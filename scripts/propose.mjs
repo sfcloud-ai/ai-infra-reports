@@ -58,13 +58,15 @@ async function pulls(api,plan) {
  return found;
 }
 // Only repository reads, including when main moved or a merged branch vanished.
-export async function reconcileProposal(api,bundle,expectedBase,{admittedReportSha256}={}) {
+export async function reconcileProposal(api,bundle,expectedBase,{admittedReportSha256,requireCurrentBase=false}={}) {
  let plan,stage="reconcile_prepare";
  try {
   plan=await prepare(api,bundle,expectedBase,{admittedReportSha256});
   stage="reconcile_ref";const ref=await api.request("GET",PREFIX+"/git/ref/heads/"+plan.branch);
   stage="reconcile_pulls";const found=await pulls(api,plan);
   if(found.length){
+   if(requireCurrentBase&&found[0].state==='open'&&found[0].base?.sha!==expectedBase)
+    return {outcome:'blocked',branch:plan.branch,reason:'main_moved'};
    stage="reconcile_commit";const sha=await exactCommit(api,plan,found[0].head?.sha);
    if(ref&&ref.object?.sha!==sha)throw invalid("Existing branch and PR differ","identity_conflict");
    return {outcome:"published",branch:plan.branch,...exactPR(found[0],plan,sha)};
@@ -82,7 +84,7 @@ export async function reconcileProposal(api,bundle,expectedBase,{admittedReportS
 // Mirror the ordinary validate workflow used by the existing Git publication
 // gate, using authenticated repository facts rather than a local gate summary.
 export async function reconcileGatedProposal(api,bundle,expectedBase,options){
- const proposal=await reconcileProposal(api,bundle,expectedBase,options);
+ const proposal=await reconcileProposal(api,bundle,expectedBase,{...options,requireCurrentBase:true});
  if(proposal.outcome!=='published')return proposal;
  const number=Number(PR_URL.exec(proposal.url)[1]), workflowPath='.github/workflows/validate.yml';
  const workflow=await api.request('GET',PREFIX+'/actions/workflows/validate.yml');
@@ -97,8 +99,10 @@ export async function reconcileGatedProposal(api,bundle,expectedBase,options){
  const latest=matching.sort((a,b)=>b.id-a.id)[0];
  if(latest?.status!=='completed'||latest.conclusion!=='success'||!Array.isArray(latest.pull_requests))
   return {outcome:'blocked',reason:'ordinary_ci'};
- const associated=latest.pull_requests.some(pr=>pr.number===number&&pr.head?.sha===proposal.sha&&pr.base?.sha===expectedBase&&
-  pr.head.repo?.url===repositoryURL&&pr.base.repo?.url===repositoryURL);
+ const [associatedPR]=latest.pull_requests;
+ const associated=latest.pull_requests.length===1&&associatedPR?.number===number&&
+  associatedPR.head?.sha===proposal.sha&&associatedPR.base?.sha===expectedBase&&
+  associatedPR.head.repo?.url===repositoryURL&&associatedPR.base.repo?.url===repositoryURL;
  // GitHub can drop the run's PR association after merging. As in the merge
  // workflow's read-only recovery, require a single commit-associated PR.
  if(!associated){

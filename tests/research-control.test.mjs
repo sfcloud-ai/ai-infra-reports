@@ -2595,7 +2595,8 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
  }finally{s.close();}
 });
 }
-test('opted-in Editor settles once using the exact host clock pair from the original request',async()=>{
+for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd']){
+test('opted-in Editor settles once using the exact host clock pair from the original request ('+briefPin+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
  const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');
  const s=setup();
@@ -2607,7 +2608,7 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
   const fabricated=Buffer.from(JSON.stringify(plan)).toString('base64');
   assert.equal(direct(command('claim',{plan_base64:fabricated}),now).code,'plan_repository_inputs');
   assert.equal(s.db.prepare('SELECT count(*) AS n FROM research_control_runs').get().n,0);
-  plan.prompt_commit_sha=HOSTED_EDITOR_CLOCK_BRIEF_SHA;
+  plan.prompt_commit_sha=briefPin==='legacy'?HOSTED_EDITOR_CLOCK_BRIEF_SHA:briefPin;
   const base64=Buffer.from(JSON.stringify(plan)).toString('base64');
   assert.equal(execute(s,command('claim',{plan_base64:base64})).code,'direct_editor_clock_plan_required');
   const claimed=direct(command('claim',{plan_base64:base64}),now);
@@ -2664,6 +2665,7 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
   assert.equal(repeated.code,'operation_unsettled');
  }finally{s.close();}
 });
+}
 
 test('older frozen direct plan cannot opt in to hosted Editor timing',()=>{
  const s=setup();

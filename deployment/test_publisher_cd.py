@@ -1834,6 +1834,21 @@ class DirectActiveLedgerTests(unittest.TestCase):
                     db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps(receipt),))
                     self.assertEqual(cd.direct_source_dispatch_runtime_required(db), needed)
 
+    def test_direct_publication_gate_is_required_before_enable_or_pending_direct_job(self):
+        with connection(":memory:") as db:
+            self.assertFalse(cd.direct_publication_gate_required(db, {}))
+            self.assertTrue(cd.direct_publication_gate_required(db, {"direct_cutover": {"fixture": True}}))
+            db.execute("CREATE TABLE jobs(phase TEXT, detail TEXT)")
+            for phase, transport, needed in (
+                ("received", "slack", False),
+                ("received", "t4_direct_publication_v1", True),
+                ("verified", "t4_direct_publication_v1", True),
+                ("receipt_sent", "t4_direct_publication_v1", False),
+            ):
+                db.execute("DELETE FROM jobs")
+                db.execute("INSERT INTO jobs VALUES (?,?)", (phase, json.dumps({"intake_transport": transport})))
+                self.assertEqual(cd.direct_publication_gate_required(db, {}), needed)
+
     def test_hosted_editor_clock_requires_compatible_rollback_after_first_grant(self):
         with connection(":memory:") as db:
             self.assertFalse(cd.editor_clock_runtime_required(db))

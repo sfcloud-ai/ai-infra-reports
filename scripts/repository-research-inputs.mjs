@@ -12,7 +12,12 @@ export const HOSTED_EDITOR_CLOCK_SHA256='15ff3501455e49a2109daf5ff8b50f43a170431
 // Only pinned Brief revisions whose repository byte was independently checked
 // can opt in. A marker digest supplied in a claim does not prove Git provenance.
 export const HOSTED_EDITOR_CLOCK_BRIEF_SHA='9dd35c864edc42c2a77bb355a16f2d2ef89ba4ef';
-export const hostedEditorClockPlan=plan=>plan.prompt_commit_sha===HOSTED_EDITOR_CLOCK_BRIEF_SHA&&
+// Preserve already frozen inputs while certifying the exact signed-publication
+// prompts that use the same hosted clock protocol bytes.
+const HOSTED_EDITOR_CLOCK_BRIEF_REVISIONS=new Set([
+ HOSTED_EDITOR_CLOCK_BRIEF_SHA,'c5083082f55b42caf8ad0fd81592def427c3cdbd',
+]);
+export const hostedEditorClockPlan=plan=>HOSTED_EDITOR_CLOCK_BRIEF_REVISIONS.has(plan.prompt_commit_sha)&&
  plan.files?.[HOSTED_EDITOR_CLOCK_INPUT]===HOSTED_EDITOR_CLOCK_SHA256;
 export const REPOSITORY_INPUT_PATHS=Object.freeze([
  ...['audit','delivery','editor','research','sources'].map(name=>'ai_brief/resources/prompts/'+name+'.md'),

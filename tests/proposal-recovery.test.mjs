@@ -208,6 +208,7 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
  assert.equal((await reconcileGatedProposal(api,bundle,api.base)).outcome,'absent');
  assert.equal(writes(api).length,0);
  const first=await propose(api,bundle,api.base),pr=api.pulls[0],before=writes(api).length;
+ pr.base.sha=api.base;
  const call=api.request.bind(api),repositoryURL='https://api.github.com'+PREFIX;
  const assoc={number:pr.number,head:{sha:first.sha,repo:{url:repositoryURL}},base:{sha:api.base,repo:{url:repositoryURL}}};
  const current={id:716,workflow_id:153,path:'.github/workflows/validate.yml',event:'pull_request',head_sha:first.sha,
@@ -229,6 +230,7 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
   [{...current,head_sha:'f'.repeat(40)}],
   [{...current,pull_requests:[{...assoc,base:{...assoc.base,sha:'f'.repeat(40)}}]}],
   [{...current,pull_requests:[{...assoc,number:pr.number+1}]}],
+  [{...current,pull_requests:[assoc,{...assoc,number:pr.number+1}]}],
   [current,{...current,id:717,conclusion:'failure'}],
  ]){
   runs=invalid;
@@ -237,6 +239,9 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
  runs=[current];
  assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
  jobs=[{name:'validate',status:'completed',conclusion:'success'}];
+ pr.base.sha='f'.repeat(40);
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'main_moved');
+ pr.base.sha=api.base;
  const allowed=await reconcileGatedProposal(api,bundle,api.base);
  assert.equal(allowed.validation_run_id,current.id);
  assert.equal(allowed.sha,first.sha);

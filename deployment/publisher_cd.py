@@ -1031,6 +1031,7 @@ def cancellation_settlement_runtime_required(database):
 DIRECT_RESEARCH_CAPABILITY = "const direct=await import('./scripts/research-archive.mjs');if(direct.DIRECT_RESEARCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT_EVENT_KEY_VERSION!==1)throw Error('report_event_keys_require_compatible_release');"
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_DISPATCH_CAPABILITY = "const dispatch=await import('./scripts/research-control.mjs');if(dispatch.DIRECT_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_REVISION_CAPABILITY = "const revision=await import('./scripts/research-archive.mjs');if(revision.DIRECT_REVISION_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
@@ -1059,7 +1060,9 @@ def compatibility(config, release, operation, expected):
         expected = copied_fingerprint
     elif copied_fingerprint != expected:
         raise ValueError("state_changed_during_backup")
+    copied = json.loads(Path(config["publisher_config"]).read_text())
     with closing(sqlite3.connect(database)) as isolated:
+        needs_direct_gate = direct_publication_gate_required(isolated, copied)
         needs_direct = direct_research_runtime_required(isolated)
         needs_direct_revision = direct_revision_runtime_required(isolated)
         needs_direct_dispatch = direct_dispatch_runtime_required(isolated)
@@ -1080,7 +1083,6 @@ def compatibility(config, release, operation, expected):
         needs_revision = revision_runtime_required(isolated)
         needs_repository_inputs = repository_inputs_runtime_required(isolated)
         needs_layered_budget = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_recovery_installation'").fetchone() is not None
-    copied = json.loads(Path(config["publisher_config"]).read_text())
     copied["state_dir"] = "/probe"
     (probe / "publisher.json").write_text(json.dumps(copied))
     for path in (probe, database, probe / "publisher.json"):
@@ -1097,6 +1099,8 @@ def compatibility(config, release, operation, expected):
         script += DIRECT_SOURCE_DISPATCH_CAPABILITY
     if needs_editor_clock:
         script += DIRECT_EDITOR_CLOCK_CAPABILITY
+    if needs_direct_gate:
+        script += DIRECT_PUBLICATION_GATE_CAPABILITY
     if needs_report_event_keys:
         script += REPORT_EVENT_KEY_CAPABILITY
     if needs_report_parts:
@@ -1165,6 +1169,32 @@ def direct_source_dispatch_runtime_required(db):
         OR json_extract(result,'$.status') IN ('source_dispatch_prepared','source_dispatch_expired')
         OR (json_extract(result,'$.status')='dispatch_consumed'
             AND json_extract(result,'$.source_start_command_id') IS NOT NULL) LIMIT 1""").fetchone() is not None
+
+
+def direct_publication_gate_required(db, publisher_config):
+    # Direct mode can admit a new report. A pending direct job must also be
+    # protected if the service is restarted with the old route configured.
+    if publisher_config.get("direct_cutover") is not None:
+        return True
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone():
+        return False
+    return db.execute("""SELECT 1 FROM jobs WHERE phase!='receipt_sent'
+        AND json_extract(detail,'$.intake_transport')='t4_direct_publication_v1' LIMIT 1""").fetchone() is not None
+
+
+def validate_direct_gate_before_drain(config, database, rollback):
+    installed = json.loads(Path(config["publisher_config"]).read_text())
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+        required = direct_publication_gate_required(source, installed)
+    if not required:
+        return
+    try:
+        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", DIRECT_PUBLICATION_GATE_CAPABILITY],
+                  uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
+    except CommandFailure as error:
+        if b"Error: direct_publication_gate_requires_compatible_release" in error.output.splitlines():
+            raise Deferred("direct_publication_gate_requires_manual_cutover") from None
+        raise
 
 
 def editor_clock_runtime_required(db):
@@ -1457,6 +1487,7 @@ def _tick(config):
     # A live worker can finish a publication while staging. Keep its write lock
     # from the final compatibility check through confirmed process exit.
     with publisher_ledger_lock(database):
+        validate_direct_gate_before_drain(config, database, Path(old["WorkingDirectory"]))
         if not report_event_key_guard:
             # A candidate can consume Slack publications before its first
             # healthy tick. Demand a compatible rollback even on an empty ledger.
