@@ -388,9 +388,13 @@ export function permittedReportBytes(db,runId,permit){
  need(file,'publication_bytes_missing');return file.data;
 }
 export function permittedDirectReportBytes(db,runId,permit){
+ need(string(permit?.archive_sha256,HASH)&&string(permit.bundle_sha256,HASH)&&string(permit.audit_sha256,HASH),
+  'publication_editor_settlement_binding');
  const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(runId);
  const cache=commandCache({publicationReadback:true});
  const {bundle,audit}=readPublicationBytes(db,run,permit,cache);
+ need(Array.isArray(bundle?.files)&&bundle.files.every(file=>typeof file?.path==='string'&&
+  string(file.sha256,HASH)&&typeof file.base64==='string'),'publication_editor_signoff_binding');
  requireEditorPublication(db,run,permit,bundle,audit,cache);
  return permittedReportBytes(db,runId,permit);
 }
@@ -452,6 +456,7 @@ function commandCache({publicationReadback=false}={}){
  return {archiveKey:null,archive:null,classifications:new Map(),publicationReadback};
 }
 function commandArchive(db,requestId,hash,cache){
+ if(cache.publicationReadback)need(string(hash,HASH),'stored_research_archive_binding');
  const key=JSON.stringify([requestId,hash]);
  if(cache.archiveKey===key)return cache.archive;
  // Release the previous decoded body before fetching another bounded archive.

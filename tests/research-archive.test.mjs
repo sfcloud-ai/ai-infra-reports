@@ -695,6 +695,11 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    };
    db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run('{"permit_id":',id);
    await assertEditorBlocked();
+   for(const [field,value] of [['archive_sha256',undefined],['archive_sha256',false],['archive_sha256',42],
+    ['archive_sha256',{sha256:editorArchive}],['archive_sha256','not-an-address'],['audit_sha256',null]]){
+    setPermit({...permit,[field]:value});
+    await assertEditorBlocked();
+   }
    setPermit(permit);
    const writeArchive=db.prepare('UPDATE research_archives SET bytes=? WHERE request_id=? AND hash=?');
    const originalArchive=db.prepare('SELECT bytes FROM research_archives WHERE request_id=? AND hash=?').get(id,editorArchive).bytes;
@@ -707,7 +712,7 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    writeArchive.run(originalArchive,id,editorArchive);
    setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
    await assertEditorBlocked();
-   assert.deepEqual(calls,Array(6).fill('status'));
+   assert.deepEqual(calls,Array(12).fill('status'));
    assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
    const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
     assert.deepEqual(request,{action:'status',request_id:id});return delivery;
