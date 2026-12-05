@@ -2499,6 +2499,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-05/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-06",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-06",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎发布与文章有页限，智谱博客404，具身仅定向回看。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配｜KV 页归还时如何恢复进程级上限",
+          "summary": "vLLM 把 PyTorch allocator cap 随可扩展 KV 物理页的释放和重提交成对管理。",
+          "sha256": "f9d11612653ac56743ad7a8e10edf2ba8cf14ed397a39d3d905abe5ff051ecf1",
+          "path": "reports/2026-12-06/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台｜RDNA3 长批次 W4A16 走 WMMA",
+          "summary": "作者在四张 RX 7900 XTX 的同构建对照中报告长 prompt 的首 token 时延下降。",
+          "sha256": "d038b897905453ffac4ebd68c1fa3f50d0c0ab86b58d17c4500ccf76da9ea02d",
+          "path": "reports/2026-12-06/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构｜Qwen4 MoE 增加 Intel XPU 适配",
+          "summary": "vLLM 延续前一期的 Qwen4 MoE 合入，在四张 Arc Pro B70 上验证 BF16、FP8 和多模态启动路径。",
+          "sha256": "ac10000cc2f9bf3ccc0a458cc3ac60c662bd0c5c797feef6c774fb5b4a264e6e",
+          "path": "reports/2026-12-06/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练｜主窗巡检与 Apexio 定向回看",
+          "summary": "保留主窗检索状态，分列 Apexio 的后训练流程、实验室实机与仿真证据。",
+          "sha256": "165bf7bd6e470fd1c964a5f323ded972cc21e04b197a88cf5711ebc647a9f511",
+          "path": "reports/2026-12-06/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型｜RDNA int8 输出头的时延与显存取舍",
+          "summary": "Qwen3-4B 的作者对照显示 decode 每 token 更快，权重常驻量同时增加。",
+          "sha256": "e66b08c52cff834ef662f981841561b1880ff15b469e7785cbd87998e9de2abc",
+          "path": "reports/2026-12-06/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动｜SGLang 1.0.0 与随后合入的 Ascend 缓存",
+          "summary": "关注 1.0.0 的升级边界和 #47383 的 Ascend DSA 缓存路径，同时保留 vLLM 与 DeepInfer 的核查范围。",
+          "sha256": "398051ec83e7d19ae3d39d3ccb10b879b22f9d832a9721f411e03cd39d748f6e",
+          "path": "reports/2026-12-06/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-06/"
     }
   ],
   "entries": [
@@ -8339,6 +8392,126 @@
       "article_id": "inference-engines",
       "fingerprint": "9bd0bbcf3b702a8ea7e6eea4696a677a30a4240206d5283e798243dfe1e49118",
       "date": "2026-12-05",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-vllm-pr-71851",
+      "event_key": "vllm-pr-71851",
+      "title": "vLLM 将 PyTorch 上限绑定到 KV 物理页借还",
+      "summary": "单进程 H200 试验验证 sleep 撤下 allocator cap、唤醒恢复。显式新上限优先。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71851/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "8251594b937ae650bd1eb0867eaefbdae11d021a608fcf34e60b55a9fa6e6d66",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-vllm-pr-72089",
+      "event_key": "vllm-pr-72089",
+      "title": "vLLM 为 gfx1100 的 W4A16 长批次 prefill 加入 WMMA",
+      "summary": "四张 RX 7900 XTX 的作者分支对照，约 1.9K/7.5K token 的 TTFT 中位数分别 283→232 与 956→774 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72089/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "7e73afa53648a106f69fe672ef08fd3fe255b59b28947f117ead2e9fc3652469",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-vllm-pr-71866",
+      "event_key": "vllm-pr-71866",
+      "title": "vLLM 给 Qwen4 MoE 接入 Intel XPU",
+      "summary": "在 #71659 基础上接 QSA 与已有 XPU kernel。作者用 4× Arc Pro B70、TP4、MTP3 验证 BF16/FP8 和五项多模态冒烟。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71866/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "04e235e29b174dc3eec3e76efb09e84018a44f925c4a6987dbd13d8b601955e0",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-embodied-coverage-20261206",
+      "event_key": "embodied-coverage-20261206",
+      "title": "具身训练巡检｜主窗及 Apexio 定向回看",
+      "summary": "主窗 Atom 定向查询 0 条，LeRobot 已读两页。Apexio 仅列作 72 小时回看。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&page=1&per_page=40&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=40&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612042220+TO+202612052220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://huggingface.co/tencent/Hy-Embodied-Apexio-1.0-m-hy05",
+        "https://raw.githubusercontent.com/Tencent-Hunyuan/Hy-Embodied-Apexio-1.0/main/README.md",
+        "https://raw.githubusercontent.com/Tencent-Hunyuan/Hy-Embodied-Apexio-1.0/main/docs/agent/post_train.md"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "7278da1f6733c6b8fecd2cec2615bbd5de96a2090b2a59019cbe6ab6a0a4d0f1",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-vllm-pr-63402",
+      "event_key": "vllm-pr-63402",
+      "title": "vLLM 给 RDNA 小模型输出头增加两种 int8 布局",
+      "summary": "gfx1151 的 rebase 前 Qwen3-4B 对照，TPOT 中位数 13.00→11.40/11.52 ms，权重驻留同时增加。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/63402/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "01187493326e9cd4d9c57282e299f540f359974cab7e21609cafd3915b40a3bc",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-sglang-release-v1-0-0",
+      "event_key": "sglang-release-v1-0-0",
+      "title": "SGLang 1.0.0 正式发布并收紧迁移契约",
+      "summary": "部分无效配置启动失败、无效请求入口 4xx，受保护管理路由需专用 key。Rust frontend 仍为实验选项。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/releases?per_page=20"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "fc7bcda5c533ebf6fc3033777ff8df03e893eba7721c802afa0a317ee1a74471",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-sglang-pr-47383",
+      "event_key": "sglang-pr-47383",
+      "title": "SGLang 为 Ascend DSA 合入 LIM 与 split CopySFA",
+      "summary": "在 1.0.0 发布后合入。Host 与 HBM 分开存 CKV/KPE，历史同机与后续 allocator-fix 试验各自列示。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/47383/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "6cdb9371de7d9a1906129c78e11275bd87f06348fa5ac95034e63a4ca48a549b",
+      "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-06-deepinfer-coverage-20261206",
+      "event_key": "deepinfer-coverage-20261206",
+      "title": "DeepInfer 巡检｜代码窗口与资料索引",
+      "summary": "所读 closed PR、默认分支 commits 和 releases 无本窗入选，文章检查到项目索引。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/commits?per_page=100&since=2026-12-04T22%3A20%3A00Z&until=2026-12-05T22%3A20%3A00Z",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "c0a92e26b538beb3040e2b6a9f5dbe297323084356c38f6509a7f643bdb0d855",
+      "date": "2026-12-06",
       "revision": 1
     }
   ]

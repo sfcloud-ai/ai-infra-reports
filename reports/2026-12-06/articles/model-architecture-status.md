@@ -1,0 +1,7 @@
+# 模型与架构｜Qwen4 MoE 增加 Intel XPU 适配
+
+北京时间 12 月 5 日 22:38，vLLM #71866 在前一期的 #71659 上增加 Intel XPU 实现。代码参考 NVIDIA 后端并复用已有 XPU kernel，增加 QSA 路径选择，以及在 B70 上用 dummy inference 覆盖的回归。模型架构和权重的发布时间独立于这次引擎合入。[原 PR 与验证范围](https://github.com/vllm-project/vllm/pull/71866) · [XPU 实现与测试补丁](https://api.github.com/repos/vllm-project/vllm/pulls/71866/files?per_page=100)
+
+作者在 4× Arc Pro B70、TP4、MTP3 上运行 Qwen4-35B-A3B 的 BF16 和 FP8 checkpoint。BF16 的 GSM8K 用 1,319 道、5-shot、greedy。eager 模式下，单图、换图对照、OCR、多图和视频时序五项冒烟通过。现有证据足以说明该配置跑通，CUDA 数值等价、多模态基准质量和服务吞吐仍需对照。[B70 配置、GSM8K 与五项冒烟](https://github.com/vllm-project/vllm/pull/71866)
+
+本次读取的 Qwen、DeepSeek、智谱 Hugging Face 权重目录未见主窗更新时间。Qwen 文章 API 的读取范围是 41 篇英文条目。Z.ai 博客返回 HTTP 404，智谱研究与 Z.ai release notes 两项可读，原博客的文章范围仍留缺。[Qwen 权重目录](https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified) · [DeepSeek 权重目录](https://huggingface.co/api/models?author=deepseek-ai&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified) · [智谱权重目录](https://huggingface.co/api/models?author=zai-org&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified) · [Qwen 英文文章 API](https://qwen.ai/api/v2/article/retrieval?language=en-US&type=qwen_ai) · [原博客读取入口](https://z.ai/blog) · [智谱研究备用](https://www.zhipuai.cn/zh/research) · [Z.ai 发布记录备用](https://docs.z.ai/release-notes/new-released.md)
