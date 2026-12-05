@@ -286,3 +286,21 @@ If a verified preparation reply arrives after expiry and the executor has not re
 Install the reader transition while the service still uses its current route. The reader can resume an already permitted or staged report with a dotted arXiv event key. New permits, revisions and staging keep the previous intake rule. Deploy the reader and verify it is a healthy rollback before enabling dotted-key intake and declaring `reportEventKeyVersion` on the writer. The controller checks the rollback reader before draining, even if no report has used the new format yet.
 
 A direct audit may identify an archived elapsed value as a measured subtotal while retaining a zero-dispatch reservation. Before granting a permit, the Publisher independently binds that finding to the settled Research archive, the original source operations and their reservations. It still compares the audit limits and accounting with the frozen plan and the live ledger. A local summary or isolated permit supplies no production authority.
+
+## Direct publication authorization
+
+The first-edition permit checks the formal audit binding against the stored,
+acknowledged Editor result, the exact independently approved bundle, and the
+digest and size of every approved publication member. The bundle includes all
+six articles, the report metadata, and the notification poster. Use the same
+bundle for the Git gate, subsequent submit, and verified Pages readback.
+
+Delivery builds a report-only commit with the bundle's expected main as its
+only parent. Use the existing report branch identity from `publicationBranch`
+in `scripts/propose.mjs` and publish only through the existing verified Git
+gate. Both direct submit and revise require the existing PR with the exact
+report tree, base, head, and successful associated `validate.yml` / `validate`
+before admission. The direct worker reads back this PR and its exact squash
+merge. An absent PR or a branch without a PR cannot cause a Git write from
+direct Publisher, including during recovery. Pages and WeCom remain separate
+readbacks within the existing delivery chain.

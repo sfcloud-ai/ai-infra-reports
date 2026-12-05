@@ -282,7 +282,7 @@ export async function runHandoff(configFile,{directOnly=false}={}){
  for(const scope of PROVIDER_SCOPES){const deadline=state.providerDeadline(scope);if(deadline)cooldowns.defer(scope,deadline);}
  const io={
   propose:async(files,base,{admittedReportSha256})=>proposeWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id,privateKey:await privateFile(config.producer_key_file,32768)},{ready:config.ready_for_review,admittedReportSha256}),
-  reconcileProposal:(files,base,{admittedReportSha256})=>reconcileProposalWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id},{admittedReportSha256}),
+  reconcileProposal:(files,base,options)=>reconcileProposalWithApp(files,base,{appId:config.producer_app_id,mergerAppId:config.merger_app_id},options),
   readPR:n=>publicGitHub("/pulls/"+n),readMergeCommit:publicMergeCommit,readCommit:sha=>publicGitHub("/git/commits/"+sha),
   verify:verifyReportPublication,verifyAsset:request=>slack.controlAsset(request),receipt:(thread,proof)=>slack.receipt(thread,proof),findReceipt:(thread,proof)=>slack.findControlReceipt(thread,'!ai-report receipt '+JSON.stringify(proof))
  };

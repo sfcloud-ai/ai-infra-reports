@@ -249,6 +249,40 @@ export function verifyPublicationTimingSubtotals(db,run,audit,metadata,cache,pag
   }),code);
  }
 }
+function requireEditorPublication(db,run,args,bundle,audit,cache){
+ const proof=audit.editor_publication;
+ const op=db.prepare("SELECT * FROM research_control_ops WHERE request_id=? AND kind='model' AND operation_key='editor' ORDER BY rowid DESC LIMIT 1").get(run.request_id);
+ const code='publication_editor_signoff_binding';
+ need(op?.phase==='acknowledged'&&op.elapsed_seconds!==null&&exact(proof,'result_sha256,bundle_sha256,signoff_sha256')&&
+  proof.result_sha256===op.result_file&&proof.bundle_sha256===args.bundle_sha256&&string(proof.signoff_sha256,HASH),code);
+ const stored=commandArchive(db,run.request_id,op.result_archive,cache);
+ const prefix='editor/'+op.operation_id+'/';
+ const member=(path)=>stored?.files.find(f=>f.path===prefix+path);
+ const original=member('ai-brief-bundle.json'),stage=member('stage-result.json'),signoff=member('checks/independent-fact-review.json');
+ const request=member('editor-review-request.json'),draft=member('draft.json');
+ need(original?.sha256===args.bundle_sha256&&stage?.sha256===op.result_file&&signoff?.sha256===proof.signoff_sha256&&request&&draft,code);
+ let result,signed;
+ try{result=JSON.parse(stage.data);signed=JSON.parse(signoff.data);}catch{refuse(code);}
+ const exactCandidate=signed?.exact_candidate;
+ const binds=(descriptor,actual)=>descriptor?.sha256===actual.sha256&&descriptor?.bytes===actual.data.length;
+ const attestation=result?.independent_fact_check;
+ const draftMember=bundle.files.find(file=>file.path.endsWith('/report.json'));
+ need(result?.stage==='editor'&&['ok','success'].includes(result.stage_status)&&result.request_id===run.request_id&&
+  result.operation_id===op.operation_id&&result.input_sha256===op.input_hash&&result.bundle_sha256===args.bundle_sha256&&
+  result.dispatch_started===true&&draftMember?.sha256===draft.sha256&&result.draft_sha256===draft.sha256&&
+  result.output_sha256===draft.sha256&&audit.inputs?.draft_sha256===draft.sha256&&binds(attestation,signoff)&&
+  signed?.type==='in_stage_independent_fact_check'&&signed.decision==='facts_approved'&&signed.request_id===run.request_id&&
+  signed.editor_operation_id===op.operation_id&&binds(exactCandidate?.['ai-brief-bundle.json'],original)&&
+  binds(exactCandidate?.['editor-review-request.json'],request)&&binds(exactCandidate?.['draft.json'],draft),code);
+ need(Array.isArray(signed.publication_members)&&signed.publication_members.length===bundle.files.length&&
+  signed.publication_members.every(f=>f&&typeof f.publication_path==='string'),code);
+ const sizes=new Map(signed.publication_members.map(f=>[f.publication_path,f]));
+ need(sizes.size===bundle.files.length&&bundle.files.every(f=>{
+  const item=sizes.get(f.path),bytes=Buffer.from(f.base64,'base64');
+  return item?.sha256===f.sha256&&item.bytes===bytes.length&&digest(bytes)===item.sha256;
+ }),code);
+}
+
 function publicationEvidence(db,run,plan,args,now,cache,page=false){
  const {bundle,audit,metadata}=readPublicationBytes(db,run,args,cache);
  const pageBinding=page?pagePublicationBinding(db,run,bundle):null;
@@ -259,6 +293,7 @@ function publicationEvidence(db,run,plan,args,now,cache,page=false){
  // This is the existing trusted researcher's declaration, not a replacement
  // fact-checking engine. Keep its original bytes and explicit selected binding.
  need(audit&&audit.date===run.report_date&&audit.audit_valid===true&&Array.isArray(audit.blockers)&&audit.blockers.length===0&&['ready','partial','zero_items'].includes(audit.readiness),'publication_audit_blocked');
+ if(!page&&directResearchArchiveRun(db,run.request_id))requireEditorPublication(db,run,args,bundle,audit,cache);
  need(migrationAuditValid(db,run,audit),'publication_edition_migration_binding');
  const budget=effectiveResearchBudget(db,run,plan,now,cache);
  const coveragePlan=budget?{...plan,schema_version:'research_plan_v4',limits:budget.limits}:plan;
@@ -336,6 +371,12 @@ export function permittedReportBytes(db,runId,permit){
  const archive=commandArchive(db,runId,permit.archive_sha256,commandCache());
  const file=archive?.byHash.get(permit.bundle_sha256);
  need(file,'publication_bytes_missing');return file.data;
+}
+export function permittedDirectReportBytes(db,runId,permit){
+ const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(runId),cache=commandCache();
+ const {bundle,audit}=readPublicationBytes(db,run,permit,cache);
+ requireEditorPublication(db,run,permit,bundle,audit,cache);
+ return permittedReportBytes(db,runId,permit);
 }
 function nativeScope(db,run,input){
  need(!directResearchArchiveRun(db,run.request_id),'archive_transport_mismatch');

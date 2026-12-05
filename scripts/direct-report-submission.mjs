@@ -1,14 +1,24 @@
 import {randomUUID} from 'node:crypto';
-import {digest} from './archive.mjs';
+import {digest,REPOSITORY} from './archive.mjs';
 import {directResearchArchiveRun,validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery,pageRevisionReserved,originalRunId} from './research-page-authority.mjs';
 import {requireCompleteEdition} from './page-delivery.mjs';
 import {canonicalRequestDate,decodeBundle,requireThat,requireReportEventKeyIntake} from './report-handoff.mjs';
-import {permittedReportBytes} from './research-control.mjs';
+import {permittedDirectReportBytes} from './research-control.mjs';
 import {producerInspection} from './producer-inspect.mjs';
 import {queryScheduled} from './scheduled-delivery-bridge.mjs';
+import {reconcileProposalWithApp} from './propose-with-app.mjs';
 
 const TRANSPORT='t4_direct_publication_v1';
+const PR=new RegExp('^https://github.com/'+REPOSITORY+'/pull/[1-9][0-9]*$');
+async function publishedCandidate(bundle,config,lookup=reconcileProposalWithApp){
+ const result=await lookup(bundle.files,bundle.data.expected_base_sha,
+  {appId:config.producer_app_id,mergerAppId:config.merger_app_id},{requireGitGate:true});
+ requireThat(result?.outcome==='published'&&result.reused===true&&PR.test(result.url)&&/^[a-f0-9]{40}$/.test(result.sha)&&
+  Number.isSafeInteger(result.validation_run_id)&&result.validation_run_id>0,
+  'Exact report PR must first be published through the Git gate');
+ return {pr:result.url,head:result.sha,validation_run_id:result.validation_run_id};
+}
 function binding(db,id,owner,epoch,permitId,now){
  const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id);
  requireThat(directResearchArchiveRun(db,id)&&run?.owner_id===owner&&run.epoch===epoch&&run.lease_until>now,
@@ -30,13 +40,14 @@ function existing(db,id,permit){
 }
 // Under the shared publisher lock. A report is already archived and signed off;
 // copy the exact permitted bytes into the same queue the scheduler uses.
-export async function submitDirectReport(db,config,{id,owner,epoch,permitId},query=queryScheduled,now=Date.now){
+export async function submitDirectReport(db,config,{id,owner,epoch,permitId},query=queryScheduled,now=Date.now,lookup){
  const permit=binding(db,id,owner,epoch,permitId,now());
  const prior=existing(db,id,permit);if(prior)return prior;
- const bytes=permittedReportBytes(db,id,permit),bundle=await decodeBundle(bytes,{forPublication:true});
+ const bytes=permittedDirectReportBytes(db,id,permit),bundle=await decodeBundle(bytes,{forPublication:true});
  requireThat(digest(bytes)===permit.bundle_sha256&&bundle.data.request_id===id&&bundle.report.date===permit.report_date&&
   bundle.report.revision===1&&bundle.data.prompt_commit_sha===permit.prompt_commit_sha,'Permitted original bytes differ');
  requireCompleteEdition(bundle.report);
+ const publication=await publishedCandidate(bundle,config,lookup);
  const started=now(),sourceTs=(started/1000).toFixed(6);
  const state={db,metadata(id){const row=db.prepare("SELECT id,hash,source_ts,phase,detail FROM jobs WHERE id=?").get(id);return row?{...row,detail:JSON.parse(row.detail)}:null;}};
  const inspection=await producerInspection(state,config,{kind:'inspect',query_id:randomUUID(),request_id:id,
@@ -52,15 +63,15 @@ export async function submitDirectReport(db,config,{id,owner,epoch,permitId},que
   if(replay){db.exec('COMMIT');return replay;}
   requireThat(db.prepare('SELECT count(*) n FROM jobs').get().n<1000,'Publisher capacity reached');
   const source='t4-direct-submit:'+permitId;
-  db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'received',?)").run(id,permit.bundle_sha256,source,bytes,
-   JSON.stringify({intake_transport:TRANSPORT,permit_id:permitId,archive_sha256:permit.archive_sha256}));
+  db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'pr_open',?)").run(id,permit.bundle_sha256,source,bytes,
+   JSON.stringify({intake_transport:TRANSPORT,permit_id:permitId,archive_sha256:permit.archive_sha256,...publication}));
   db.exec('COMMIT');
-  return {status:'admitted',request_id:id,bundle_sha256:permit.bundle_sha256,receipt_id:source,phase:'received',already_admitted:false};
+  return {status:'admitted',request_id:id,bundle_sha256:permit.bundle_sha256,receipt_id:source,phase:'pr_open',already_admitted:false};
  }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
 
-export async function reviseDirectReport(db,config,{id,commandId,hash,previousHash},bytes,now=Date.now){
+export async function reviseDirectReport(db,config,{id,commandId,hash,previousHash},bytes,now=Date.now,lookup){
  requireThat(digest(bytes)===hash,'Direct revision fingerprint differs');
  const bundle=await decodeBundle(bytes,{forPublication:true}),report=bundle.report,date=canonicalRequestDate(id);
  const previousId=id.replace(/-r[1-9][0-9]*$/,'-r'+(report.revision-1));
@@ -69,6 +80,8 @@ export async function reviseDirectReport(db,config,{id,commandId,hash,previousHa
   directResearchArchiveRun(db,originalRunId(id)),
   'Explicit direct revision bundle binding required');
  requireCompleteEdition(report);
+ const prior=db.prepare('SELECT hash,source_ts,phase,detail FROM jobs WHERE id=?').get(id);
+ const publication=prior?null:await publishedCandidate(bundle,config,lookup);
  db.exec('BEGIN IMMEDIATE');
  try{
   const prior=db.prepare('SELECT hash,source_ts,phase,detail FROM jobs WHERE id=?').get(id);
@@ -109,10 +122,11 @@ export async function reviseDirectReport(db,config,{id,commandId,hash,previousHa
    receipt.parts_total===0&&receipt.parts_sent===0&&receipt.images?.length===0;
   requireThat(delivered||webOnly,'Direct revision predecessor delivery not complete');
   requireThat(db.prepare('SELECT count(*) n FROM jobs').get().n<1000,'Publisher capacity reached');
-  db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'received',?)").run(id,hash,source,bytes,
-   JSON.stringify({intake_transport:TRANSPORT,revision_command_id:commandId,previous_hash:previousHash}));
+  requireThat(publication,'Direct revision PR proof disappeared');
+  db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'pr_open',?)").run(id,hash,source,bytes,
+   JSON.stringify({intake_transport:TRANSPORT,revision_command_id:commandId,previous_hash:previousHash,...publication}));
   db.exec('COMMIT');
-  return {status:'admitted',request_id:id,bundle_sha256:hash,receipt_id:source,phase:'received',already_admitted:false};
+  return {status:'admitted',request_id:id,bundle_sha256:hash,receipt_id:source,phase:'pr_open',already_admitted:false};
  }catch(error){db.exec('ROLLBACK');throw error;}
 }
 

@@ -18,6 +18,19 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  // A compatible rollback can finish a job that the later writer admitted.
  // Public proposal entry points do not supply this durable admission binding.
  const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));
+ if(job.detail.intake_transport==='t4_direct_publication_v1'&&!job.detail.validation_run_id&&
+    ['received','proposing','proposal_unknown','pr_open','merged','verified'].includes(job.phase)){
+  requireThat(typeof io.reconcileProposal==='function','Exact report PR must first be published through the Git gate');
+  assertPageCorrectionDelivery(state.db,bundle,schedulerActivation);
+  const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256,requireGitGate:true});
+  requireThat(result.outcome==='published'&&result.reused===true&&PR.test(result.url)&&SHA.test(result.sha)&&
+   Number.isSafeInteger(result.validation_run_id)&&result.validation_run_id>0&&
+   (!job.detail.pr||job.detail.pr===result.url&&job.detail.head===result.sha),
+   'Exact report PR must first be published through the Git gate');
+  const phase=['merged','verified'].includes(job.phase)?job.phase:'pr_open';
+  state.move(id,job.phase,phase,{...job.detail,pr:result.url,head:result.sha,validation_run_id:result.validation_run_id});
+  return;
+ }
  if(["proposing","proposal_unknown"].includes(job.phase)){
   requireThat(typeof io.reconcileProposal==='function',"Unresolved external mutation; operator reconciliation required");
   const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256});

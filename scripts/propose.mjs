@@ -21,6 +21,7 @@ function incomingFiles(bundle,expectedBase) {
  const route=PREFIX+"/pulls?state=all&head="+encodeURIComponent(REPOSITORY.split("/")[0]+":"+branch)+"&base=main&per_page=100";
  return {incoming,branch,route,expectedBase};
 }
+export function publicationBranch(bundle,expectedBase){return incomingFiles(bundle,expectedBase).branch;}
 async function prepare(api,bundle,expectedBase,options) {
  const plan=incomingFiles(bundle,expectedBase);
  let base;
@@ -77,6 +78,32 @@ export async function reconcileProposal(api,bundle,expectedBase,{admittedReportS
   if(["identity_conflict","pr_closed","published_path","validation"].includes(error?.diagnostic?.code))return {outcome:"blocked",...(plan?{branch:plan.branch}:{}),reason:error.diagnostic.code};
   throw failure(error,stage,false);
  }
+}
+// Mirror the ordinary validate workflow used by the existing Git publication
+// gate, using authenticated repository facts rather than a local gate summary.
+export async function reconcileGatedProposal(api,bundle,expectedBase,options){
+ const proposal=await reconcileProposal(api,bundle,expectedBase,options);
+ if(proposal.outcome!=='published')return proposal;
+ const number=Number(PR_URL.exec(proposal.url)[1]), workflowPath='.github/workflows/validate.yml';
+ const workflow=await api.request('GET',PREFIX+'/actions/workflows/validate.yml');
+ if(workflow?.path!==workflowPath||!Number.isSafeInteger(workflow.id)||workflow.id<=0)
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ const {workflow_runs:runs}=await api.request('GET',PREFIX+'/actions/workflows/'+workflow.id+
+  '/runs?head_sha='+proposal.sha+'&event=pull_request&per_page=100',undefined,{requireSinglePage:true})??{};
+ const repositoryURL='https://api.github.com'+PREFIX;
+ const matching=Array.isArray(runs)?runs.filter(run=>Number.isSafeInteger(run.id)&&run.id>0&&
+  run.workflow_id===workflow.id&&run.path===workflowPath&&run.event==='pull_request'&&run.head_sha===proposal.sha&&
+  run.head_branch===proposal.branch&&run.head_repository?.full_name===REPOSITORY&&
+  run.pull_requests?.some(pr=>pr.number===number&&pr.head?.sha===proposal.sha&&pr.base?.sha===expectedBase&&
+   pr.head.repo?.url===repositoryURL&&pr.base.repo?.url===repositoryURL)):[];
+ const latest=matching.sort((a,b)=>b.id-a.id)[0];
+ if(latest?.status!=='completed'||latest.conclusion!=='success')return {outcome:'blocked',reason:'ordinary_ci'};
+ const {jobs}=await api.request('GET',PREFIX+'/actions/runs/'+latest.id+'/jobs?per_page=100',
+  undefined,{requireSinglePage:true})??{};
+ const checks=Array.isArray(jobs)?jobs.filter(job=>job.name==='validate'):[];
+ if(checks.length!==1||checks[0].status!=='completed'||checks[0].conclusion!=='success')
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ return {...proposal,validation_run_id:latest.id};
 }
 export async function propose(api,bundle,expectedBase,{ready=false,admittedReportSha256}={}) {
  let stage="proposal_validation",uncertain=false;
