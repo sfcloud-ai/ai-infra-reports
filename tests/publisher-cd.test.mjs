@@ -16,8 +16,8 @@ test("publisher CD source, ledger and interrupted-deployment guards",()=>{
    for(const [,reason] of result.stderr.matchAll(/ skipped '([^']+)'\s*$/gm)){
      skipCounts[reason]=(skipCounts[reason]??0)+1;
    }
-   assert.deepEqual(skipCounts,{"Linux atomic file flags":8,"Linux deployment lock":1,"Linux Publisher ledger lock":7});
-   assert.match(result.stderr,/\bOK \(skipped=16\)/);
+   assert.deepEqual(skipCounts,{"Linux atomic file flags":8,"Linux deployment lock":1,"Linux Publisher ledger lock":8});
+   assert.match(result.stderr,/\bOK \(skipped=17\)/);
  }else{
    assert.doesNotMatch(result.stderr,/skipped=/);
  }

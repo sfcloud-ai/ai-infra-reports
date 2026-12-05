@@ -1698,7 +1698,11 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
     def test_dotted_writer_requires_compatible_rollback_before_start(self):
         self.assert_dotted_cutover_defers(publish_during_stage=False)
 
-    def assert_dotted_cutover_defers(self, *, publish_during_stage):
+    @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')
+    def test_capability_arriving_after_the_probe_stops_before_drain(self):
+        self.assert_dotted_cutover_defers(publish_during_stage=False, publish_after_probe=True)
+
+    def assert_dotted_cutover_defers(self, *, publish_during_stage, publish_after_probe=False):
         import fcntl
         self.install()
         current = "c" * 40
@@ -1717,12 +1721,19 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
                  "base64": base64.b64encode(json.dumps(report).encode()).decode()}
         bundle = json.dumps({"files": [entry]}).encode()
 
-        def stage_candidate(*args):
+        def retain_report():
+            with connection(self.database) as database:
+                database.execute("INSERT INTO jobs(id,phase,bytes) VALUES(?,'receipt_sent',?)",
+                                 ("morning-20261124-r1", bundle))
+
+        def stage_candidate(config, candidate, operation):
             if publish_during_stage:
-                with connection(self.database) as database:
-                    database.execute("INSERT INTO jobs(id,phase,bytes) VALUES(?,'receipt_sent',?)",
-                                     ("morning-20261124-r1", bundle))
-            return {"report_event_key_version": None if publish_during_stage else 1,
+                retain_report()
+            staged = operation / 'release'
+            staged.mkdir()
+            (staged / '.publisher-cd-release.json').write_text(json.dumps({'commit': candidate['commit']}))
+            (operation / 'staged.json').write_text('preserve staged evidence')
+            return {"report_event_key_version": None if publish_during_stage or publish_after_probe else 1,
                     "unit_sha256": cd.digest(unit),
                     "config_sha256": cd.digest(Path(config["publisher_config"]))}
 
@@ -1730,9 +1741,16 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             self.assertEqual(release, original)
             self.assertIn(cd.REPORT_EVENT_KEY_CAPABILITY, argv[-1])
             with lock.open("rb") as worker:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
             raise cd.CommandFailure(1, b"Error: report_event_keys_require_compatible_release")
+
+        validate = cd.validate_rollback_capabilities
+
+        def probe(config, release, requirements):
+            validate(config, release, requirements)
+            if publish_after_probe:
+                self.assertFalse(requirements)
+                retain_report()
 
         properties = {"ActiveState": "active", "MainPID": "77", "WorkingDirectory": str(original)}
         with patch.object(cd, "health", return_value=True), \
@@ -1742,11 +1760,15 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
                 patch.object(cd, "verify_unit_binding"), \
                 patch.object(cd, "unit_for", return_value="candidate"), \
                 patch.object(cd, "legacy_dependency_mount", return_value=[]), \
+                patch.object(cd, 'validate_rollback_capabilities', side_effect=probe), \
                 patch.object(cd, "container", side_effect=legacy_reader), patch.object(cd, "run") as run:
-            with self.assertRaisesRegex(cd.Deferred, "report_event_keys_require_manual_cutover"):
+            reason = 'publication_capabilities_changed_during_staging' if publish_after_probe else 'report_event_keys_require_manual_cutover'
+            with self.assertRaisesRegex(cd.Deferred, reason):
                 cd.tick(config)
             run.assert_not_called()
         self.assertFalse((self.root / "pending.json").exists())
+        self.assertFalse(list(self.root.glob('d*-*/release')))
+        self.assertEqual(len(list(self.root.glob('d*-*/staged.json'))), 1)
         self.assertEqual(unit.read_text(), "original")
 
     @unittest.skipUnless(os.name == 'posix', 'Linux Publisher ledger lock')

@@ -16,6 +16,7 @@ const RUN=/^morning-\d{8}-r1$/;
 const REVISION=/^morning-\d{8}-r(?:[2-9]|[1-9][0-9]{1,3})$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HASH=/^[0-9a-f]{64}$/;
+export const DIRECT_REPORT_ADMISSION_ENABLED=false;
 const fail=code=>Object.assign(Error(code),{directArchiveCode:code});
 const need=(ok,code)=>{if(!ok)throw fail(code);};
 
@@ -23,6 +24,7 @@ export function parseDirectArchiveArgs(args){
  const [operation,id,token,four,five,six]=args;
  need(UUID.test(token??'')&&(RUN.test(id??'')||
   ['revise','publication'].includes(operation)&&REVISION.test(id??'')),'invalid_direct_archive_args');
+ need(DIRECT_REPORT_ADMISSION_ENABLED||!['submit','revise'].includes(operation),'direct_report_admission_disabled');
  if(operation==='revise'){
   need(REVISION.test(id)&&args.length===6&&HASH.test(six??'')&&HASH.test(four??'')&&/^[1-9][0-9]{0,7}$/.test(five??'')&&
    Number(five)<=MAX_BUNDLE,'invalid_direct_archive_args');

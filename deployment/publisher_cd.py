@@ -1314,20 +1314,32 @@ def direct_publication_base_required(db):
             IS NOT NULL LIMIT 1""").fetchone() is not None
 
 
-def validate_direct_gate_before_drain(config, database, rollback):
+def pre_drain_requirements(config, database, candidate_writes_dotted_keys):
     installed = json.loads(Path(config["publisher_config"]).read_text())
-    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
-        required = direct_publication_gate_required(source, installed)
-        needs_base = direct_publication_base_required(source)
-    if not (required or needs_base):
+    with ledger_connection(database) as source:
+        checked = set()
+        if direct_publication_gate_required(source, installed):
+            checked.add(DIRECT_PUBLICATION_GATE_CAPABILITY)
+        if direct_publication_base_required(source):
+            checked.add(DIRECT_PUBLICATION_BASE_CAPABILITY)
+        if candidate_writes_dotted_keys or report_event_key_runtime_required(source):
+            checked.add(REPORT_EVENT_KEY_CAPABILITY)
+        return checked
+
+
+def validate_rollback_capabilities(config, rollback, requirements):
+    if not requirements:
         return
-    script = (DIRECT_PUBLICATION_GATE_CAPABILITY if required else "") + (DIRECT_PUBLICATION_BASE_CAPABILITY if needs_base else "")
+    script = "".join(sorted(requirements))
     try:
         container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", script],
                   uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
     except CommandFailure as error:
+        lines = error.output.splitlines()
+        if b"Error: report_event_keys_require_compatible_release" in lines:
+            raise Deferred("report_event_keys_require_manual_cutover") from None
         if {b"Error: direct_publication_gate_requires_compatible_release",
-                b"Error: direct_publication_base_requires_compatible_release"}.intersection(error.output.splitlines()):
+                b"Error: direct_publication_base_requires_compatible_release"}.intersection(lines):
             raise Deferred("direct_publication_gate_requires_manual_cutover") from None
         raise
 
@@ -1487,20 +1499,6 @@ def sync_ledger_marker_directory(directory):
         os.close(fd)
 
 
-def validate_dotted_keys_before_drain(config, database, rollback, *, candidate_writes_dotted_keys):
-    if not candidate_writes_dotted_keys:
-        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
-            if not report_event_key_runtime_required(source):
-                return
-    try:
-        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", REPORT_EVENT_KEY_CAPABILITY],
-                  uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
-    except CommandFailure as error:
-        if b"Error: report_event_keys_require_compatible_release" in error.output.splitlines():
-            raise Deferred("report_event_keys_require_manual_cutover") from None
-        raise
-
-
 def revalidate_blocked_ledger(config):
     control = Path(config["control"])
     database = Path(config["state"]) / "handoff.sqlite"
@@ -1572,11 +1570,12 @@ def forward_result(channel, function, arguments):
             channel.send(("failed", type(error).__name__))
 
 
-def forward_call(function, *arguments):
+def forward_call(function, *arguments, limit=None):
     """Bound read-only steps even while SQLite or networking is inside native code."""
-    if "REPORT_CD_FORWARD_UNTIL_NS" not in os.environ:
+    if limit is None and "REPORT_CD_FORWARD_UNTIL_NS" not in os.environ:
         return function(*arguments)
-    forward_timeout(float("inf"), reserve=450)
+    ceiling = limit if limit is not None else float("inf")
+    forward_timeout(ceiling, reserve=450)
     ctx = multiprocessing.get_context("fork")
     receive, send = ctx.Pipe(duplex=False)
     worker = ctx.Process(target=forward_result, args=(send, function, arguments))
@@ -1584,7 +1583,7 @@ def forward_call(function, *arguments):
         worker.start()
         send.close()
         try:
-            if not receive.poll(forward_timeout(float("inf"), reserve=450)):
+            if not receive.poll(forward_timeout(ceiling, reserve=450)):
                 raise ForwardDeadline("application_forward_deadline_expired")
             try:
                 status, result = receive.recv()
@@ -1728,30 +1727,31 @@ def _tick(config):
     record = {"phase": "drain_intent", "before": current, "target": commit, "operation": str(operation),
               "pid": old["MainPID"], "config_sha256": proof["config_sha256"], "before_unit_sha256": proof["unit_sha256"],
               "target_unit_sha256": hashlib.sha256(target.encode()).hexdigest()}
-    # A live worker can finish a publication while staging. Keep its write lock
-    # from the final compatibility check through confirmed process exit.
-    with publisher_ledger_lock(database):
-        validate_direct_gate_before_drain(config, database, Path(old["WorkingDirectory"]))
-        if not report_event_key_guard:
-            # A candidate can consume Slack publications before its first
-            # healthy tick. Demand a compatible rollback even on an empty ledger.
-            validate_dotted_keys_before_drain(config, database, Path(old["WorkingDirectory"]),
-                                              candidate_writes_dotted_keys=proof.get("report_event_key_version") == 1)
-        try:
+    needs_dotted_writer = proof.get("report_event_key_version") == 1
+    try:
+        requirements = pre_drain_requirements(config, database, needs_dotted_writer)
+        validate_rollback_capabilities(config, Path(old["WorkingDirectory"]), requirements)
+        # The immutable runtime probe can be slow. Only the final, bounded
+        # ledger check and the confirmed drain hold the live Publisher lock.
+        with publisher_ledger_lock(database):
+            latest = forward_call(pre_drain_requirements, config, database, needs_dotted_writer, limit=5)
+            if not latest <= requirements:
+                raise Deferred("publication_capabilities_changed_during_staging")
             require_drain_budget()
-        except Deferred:
+            save(pending, record)
+            run(["/bin/systemctl", "kill", "--kill-who=main", "--signal=SIGTERM", SERVICE])
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                status = properties()
+                if status["MainPID"] == "0" and status["ActiveState"] == "inactive":
+                    break
+                time.sleep(1)
+            else:
+                raise ValueError("publisher_drain_unconfirmed")
+    except Exception:
+        if not pending.exists():
             discard_undrained_release(operation, commit)
-            raise
-        save(pending, record)
-        run(["/bin/systemctl", "kill", "--kill-who=main", "--signal=SIGTERM", SERVICE])
-        deadline = time.monotonic() + 300
-        while time.monotonic() < deadline:
-            status = properties()
-            if status["MainPID"] == "0" and status["ActiveState"] == "inactive":
-                break
-            time.sleep(1)
-        else:
-            raise ValueError("publisher_drain_unconfirmed")
+        raise
     expected = forward_call(snapshot, database)
     record.update(phase="drained", state_sha256=expected)
     save(pending, record)

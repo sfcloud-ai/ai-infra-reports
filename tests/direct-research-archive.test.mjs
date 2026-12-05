@@ -4,6 +4,13 @@ import {ARCHIVE_LIMIT} from '../scripts/research-archive.mjs';
 import {parseDirectArchiveArgs,exactDirectBody} from '../scripts/direct-research-archive.mjs';
 
 const id='morning-20261203-r1',owner='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',hash='b'.repeat(64);
+test('rollback reader rejects fresh direct publication but keeps receipt lookup',()=>{
+ const revision=id.replace(/r1$/,'r2');
+ assert.throws(()=>parseDirectArchiveArgs(['submit',id,owner,'1',owner]),/direct_report_admission_disabled/);
+ assert.throws(()=>parseDirectArchiveArgs(['revise',revision,owner,hash,'3',hash]),/direct_report_admission_disabled/);
+ assert.equal(parseDirectArchiveArgs(['publication',id,owner]).readOnly,true);
+ assert.equal(parseDirectArchiveArgs(['publication',revision,owner]).readOnly,true);
+});
 test('direct SSH archive entry accepts bounded typed commands, never requester filesystem paths',()=>{
  assert.deepEqual(parseDirectArchiveArgs(['put',id,owner,'1',hash,'5']),{
   operation:'put',id,auth:{request_id:id,owner_id:owner,epoch:1},hash,length:5});
