@@ -31,7 +31,8 @@ for(const lose of ['none','start','finish'])test('hosted Editor clock recovers e
   direct_grant:{transport:'t4_direct_control_v1',issued_at,dispatch_deadline_ms:lease_until,editor_clock_version:1}};
  const grantBytes=bytes({type:'control_observed',result:grant}),receipt_hash=sha(grantBytes);
  const dispatch={status:'dispatch_consumed',request_id:id,command_id:command,operation_id:operation,receipt_hash,
-  kind:'model',key:'editor',input_sha256,reserved_seconds:900,command_transport:'t4_direct_control_v1'};
+  kind:'model',key:'editor',input_sha256,input:lose==='finish'?{previous_operation_id:owner}:null,
+  reserved_seconds:900,command_transport:'t4_direct_control_v1'};
  db.prepare('INSERT INTO research_control_runs VALUES(?,?,?,?)').run(id,owner,1,lease_until);
  db.prepare('INSERT INTO research_control_ops VALUES(?,?,?,?,?)').run(id,operation,'intent',owner,1);
  save(command,bytes({action:'reserve'}),grant);
