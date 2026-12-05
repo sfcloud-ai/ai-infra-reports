@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {GitHub,PREFIX,operationError,rateLimitInfo} from "../scripts/github.mjs";
-import {propose,reconcileProposal,reconcileGatedProposal} from "../scripts/propose.mjs";
+import {propose,reconcileProposal,reconcileGatedProposal,publicationBranch} from "../scripts/propose.mjs";
 import {readReports,REPOSITORY} from "../scripts/archive.mjs";
 import {FakeGitHub} from "./helpers/fake-github.mjs";
 import {execFile} from "node:child_process";
@@ -257,5 +257,26 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
  assert.equal((await reconcileGatedProposal(api,bundle,api.base)).validation_run_id,current.id);
  suite.app={slug:'unverified-check'};
  assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ const formerBase='d'.repeat(40),formerHead='b'.repeat(40);
+ const formerPR={number:78,html_url:'https://github.com/'+REPOSITORY+'/pull/78',state:'closed',merged_at:null,
+  head:{ref:publicationBranch(bundle,formerBase),sha:formerHead,repo:{full_name:REPOSITORY}},
+  base:{ref:'main',repo:{full_name:REPOSITORY}}};
+ const prior={base:formerBase,pr:formerPR.html_url,head:formerHead};
+ const read=api.request;
+ let ancestry={status:'ahead',base_commit:{sha:formerBase},merge_base_commit:{sha:formerBase}};
+ api.request=async(method,route,...args)=>{
+  assert.equal(method,'GET');
+  if(route===PREFIX+'/compare/'+formerBase+'...'+api.base)return ancestry;
+  if(route.includes(encodeURIComponent(REPOSITORY.split('/')[0]+':'+formerPR.head.ref)))return [formerPR];
+  return read(method,route,...args);
+ };
+ suite.app={slug:'github-actions'};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base,{previousPublication:prior})).validation_run_id,current.id);
+ formerPR.state='open';
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base,{previousPublication:prior})).reason,'original_publication_not_closed');
+ formerPR.state='closed';formerPR.merged_at='2026-11-04T00:00:00Z';
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base,{previousPublication:prior})).reason,'original_publication_not_closed');
+ ancestry={...ancestry,merge_base_commit:{sha:'e'.repeat(40)}};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base,{previousPublication:prior})).reason,'publication_base_not_descendant');
  assert.equal(writes(api).length,before);
 });

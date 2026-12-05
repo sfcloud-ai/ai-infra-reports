@@ -4,17 +4,39 @@ import {ARCHIVE_LIMIT} from '../scripts/research-archive.mjs';
 import {parseDirectArchiveArgs,exactDirectBody} from '../scripts/direct-research-archive.mjs';
 
 const id='morning-20261203-r1',owner='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',hash='b'.repeat(64);
-test('rollback reader rejects fresh direct publication but keeps receipt lookup',()=>{
+test('writer parses direct publication, revisions, and historical receipt queries',()=>{
  const revision=id.replace(/r1$/,'r2');
- assert.throws(()=>parseDirectArchiveArgs(['submit',id,owner,'1',owner]),/direct_report_admission_disabled/);
- assert.throws(()=>parseDirectArchiveArgs(['revise',revision,owner,hash,'3',hash]),/direct_report_admission_disabled/);
+ assert.equal(parseDirectArchiveArgs(['submit',id,owner,'1',owner]).permitId,owner);
+ assert.equal(parseDirectArchiveArgs(['revise',revision,owner,hash,'3',hash]).previousHash,hash);
  assert.equal(parseDirectArchiveArgs(['publication',id,owner]).readOnly,true);
  assert.equal(parseDirectArchiveArgs(['publication',revision,owner]).readOnly,true);
+});
+test('direct client submits a replacement base and binds it in the receipt',async()=>{
+ const {directClient}=await import('../scripts/direct-research-client.mjs');
+ const host='isolated-t4', base='a'.repeat(40), args=['submit',id,owner,'1',owner];
+ const receipt={status:'admitted',request_id:id,receipt_id:'t4-direct-submit:'+owner,bundle_sha256:hash};
+ const request=async(destination,command,body)=>{
+  assert.equal(destination,host);
+  assert.deepEqual(command,[...args,base]);
+  assert.equal(body,undefined);
+  return {...receipt,publication_base_sha:base};
+ };
+ assert.deepEqual(await directClient(host,[...args,base],request),{...receipt,publication_base_sha:base});
+ await assert.rejects(directClient(host,[...args,base],async()=>({...receipt,publication_base_sha:'c'.repeat(40)})),
+  /direct_submit_receipt_binding/);
+ await assert.rejects(directClient(host,[...args,hash],()=>assert.fail('invalid base reached transport')),
+  /invalid_direct_client_args/);
+ assert.deepEqual(await directClient(host,args,async(_destination,command)=>{
+  assert.deepEqual(command,args);
+  return receipt;
+ }),receipt);
 });
 test('direct SSH archive entry accepts bounded typed commands, never requester filesystem paths',()=>{
  assert.deepEqual(parseDirectArchiveArgs(['put',id,owner,'1',hash,'5']),{
   operation:'put',id,auth:{request_id:id,owner_id:owner,epoch:1},hash,length:5});
  assert.equal(parseDirectArchiveArgs(['receipt',id,owner,hash]).query.hash,hash);
+ assert.equal(parseDirectArchiveArgs(['submit',id,owner,'1',owner,'a'.repeat(40)]).publicationBase,'a'.repeat(40));
+ assert.throws(()=>parseDirectArchiveArgs(['submit',id,owner,'1',owner,hash]),/invalid_direct_archive_args/);
  for(const operation of ['source-prepare','source-start']){
   assert.equal(parseDirectArchiveArgs([operation,id,owner,owner,hash]).operation,operation);
   assert.throws(()=>parseDirectArchiveArgs([operation,id,owner,owner,'../db']),/invalid_direct_archive_args/);
@@ -386,10 +408,11 @@ for(const stage of ['editor','research'])test('interactive '+stage+' claim binds
    assert.equal(start.operation_id,op);assert.equal(start.input_sha256,digest(input));
    assert.equal(start.native_dispatch.status,'dispatch_consumed');
    const noRemote=async()=>assert.fail('Local finish must not contact T4');
+   const wallFromStart=()=>Date.parse(start.started_at)+Number((process.hrtime.bigint()-BigInt(start.start_monotonic_ns))/1000000n);
    await assert.rejects(directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],
-    noRemote,undefined,()=>Date.parse(start.started_at)+5000),/editor_stage_clock_discontinuity/);
+    noRemote,undefined,()=>wallFromStart()+5000),/editor_stage_clock_discontinuity/);
    const finish=await directClient('isolated-t4',['editor-finish',id,stageStart,stageFinish],
-    noRemote,undefined,()=>Date.parse(start.started_at));
+    noRemote,undefined,wallFromStart);
    assert.equal(finish.stage_start_sha256,digest(startBytes));
    assert.deepEqual(JSON.parse(await readFile(stageFinish)),finish);
    assert.ok(finish.elapsed_seconds>0);

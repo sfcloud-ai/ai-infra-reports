@@ -16,7 +16,7 @@ const RUN=/^morning-\d{8}-r1$/;
 const REVISION=/^morning-\d{8}-r(?:[2-9]|[1-9][0-9]{1,3})$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HASH=/^[0-9a-f]{64}$/;
-export const DIRECT_REPORT_ADMISSION_ENABLED=false;
+export const DIRECT_REPORT_ADMISSION_ENABLED=true;
 const fail=code=>Object.assign(Error(code),{directArchiveCode:code});
 const need=(ok,code)=>{if(!ok)throw fail(code);};
 
@@ -44,8 +44,9 @@ export function parseDirectArchiveArgs(args){
   return {operation,id,readOnly:true,query_id:token};
  }
  if(operation==='submit'){
-  need(args.length===5&&/^[1-9][0-9]{0,6}$/.test(four??'')&&UUID.test(five??''),'invalid_direct_archive_args');
-  return {operation,id,owner:token,epoch:Number(four),permitId:five};
+  need((args.length===5||args.length===6&&/^[a-f0-9]{40}$/.test(six??''))&&
+   /^[1-9][0-9]{0,6}$/.test(four??'')&&UUID.test(five??''),'invalid_direct_archive_args');
+  return {operation,id,owner:token,epoch:Number(four),permitId:five,publicationBase:six};
  }
  if(operation==='control'){
   need(args.length===4&&/^[1-9][0-9]{0,3}$/.test(four??'')&&Number(four)<=4096,'invalid_direct_archive_args');

@@ -242,7 +242,7 @@ async function sendEditorClock(round,id,operation,phase,bytes,secret){
 }
 export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now,clockSession=null){
  const [op,id,first,second,third,...rest]=args;
- need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim'].includes(op)||rest.length===0),'invalid_direct_client_args');
+ need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim','submit'].includes(op)||rest.length===0),'invalid_direct_client_args');
  const round=(a,body)=>request(host,a,body);
  if(op==='editor-finish'){
   need(args.length===4&&isAbsolute(first??'')&&isAbsolute(second??''),'invalid_direct_client_args');
@@ -400,10 +400,12 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   return r;
  }
  if(op==='submit'){
-  need(args.length===5&&UUID.test(first??'')&&/^[1-9][0-9]{0,6}$/.test(second??'')&&UUID.test(third??''),'invalid_direct_client_args');
+  need((args.length===5||args.length===6&&/^[a-f0-9]{40}$/.test(args[5]??''))&&
+   UUID.test(first??'')&&/^[1-9][0-9]{0,6}$/.test(second??'')&&UUID.test(third??''),'invalid_direct_client_args');
   const r=await round(args);
   if(r.status==='not_started'||r.status==='not_confirmed')return r;
-  need(r.request_id===id&&r.status==='admitted'&&r.receipt_id==='t4-direct-submit:'+third&&HASH.test(r.bundle_sha256??''),'direct_submit_receipt_binding');
+  need(r.request_id===id&&r.status==='admitted'&&r.receipt_id==='t4-direct-submit:'+third&&HASH.test(r.bundle_sha256??'')&&
+   (args.length===5||r.publication_base_sha===args[5]),'direct_submit_receipt_binding');
   return r;
  }
  if(op==='command-receipt'){
