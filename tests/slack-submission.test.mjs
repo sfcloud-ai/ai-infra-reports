@@ -6,6 +6,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {HandoffState,handoffScope} from '../scripts/handoff-state.mjs';
 import {PublisherInbox} from '../scripts/publisher-inbox.mjs';
 import {installFence,registerCompletion} from '../scripts/producer-admission-fence.mjs';
@@ -16,7 +17,8 @@ import {digest} from '../scripts/archive.mjs';
 import {handoffTick,validateConfig} from '../scripts/run-handoff.mjs';
 import {replyScheduledStatus} from '../scripts/scheduled-delivery-bridge.mjs';
 import {FILES,SCOPE,DAY} from './helpers/cloud-sender-fixture.mjs';
-import {installFixtureAuthority,fixturePublication} from './helpers/repository-authority-fixture.mjs';
+import {installFixtureAuthority,fixtureNative,fixturePublication} from './helpers/repository-authority-fixture.mjs';
+import {storeResearchArchive} from '../scripts/research-archive.mjs';
 import {stageFile} from '../scripts/slack-stage-cli.mjs';
 import {PRODUCER_TOOLS,producerTicket} from '../scripts/producer-upload.mjs';
 
@@ -37,6 +39,40 @@ async function setup(filename=':memory:',blocked=[]){
 const slackFor=(messages=[stage,submit],download=async()=>bytes)=>({history:async()=>[],historyPage:async({from,to})=>({messages:messages.filter(m=>m.ts>=from&&m.ts<=to),next_cursor:null}),exactPublish:async source=>messages.find(m=>m.ts===source),download});
 async function scan(state,messages=[stage,submit]){const inbox=new PublisherInbox(state,config);await inbox.scan(slackFor(messages),Math.ceil(Math.max(...messages.map(m=>Number(m.ts)))*1000));return inbox;}
 async function stageOnly(state){await scan(state,[stage]);assert.equal(await advanceSubmission(state,config,slackFor([stage]),remote,now),undefined);}
+
+test('rollback stages the exact previously permitted dotted bundle and rejects an altered upload',async()=>{
+ const state=new HandoffState(':memory:',handoffScope(config));
+ try{
+  installFence(state.db,fence,'synthetic cutover',[]);
+  installSubmission(state.db,config,'synthetic activation');
+  installFixtureAuthority(state,config);
+  const files=new Map(FILES),meta=[...files.keys()].find(path=>path.endsWith('/report.json'));
+  const report=JSON.parse(files.get(meta));
+  report.entries[0].event_key='arxiv-2612.06289v1-suga';
+  files.set(meta,Buffer.from(JSON.stringify(report)));
+  const original=await encodeBundle(files,id,'a'.repeat(40),'b'.repeat(40)),bundleHash=digest(original);
+  const archive=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+   request_id:id,report_date:DAY,previous_sha256:null,files:[{path:'bundle.json',sha256:bundleHash,content_base64:original.toString('base64')}]}));
+  const archiveHash=digest(archive),permitId=randomUUID();
+  storeResearchArchive(state.db,{request_id:id,hash:archiveHash,source_ts:'1793491200.000001',file_id:'FOUTPUT'},archive);
+  // Model a permit already committed by the writer before rollback.
+  state.db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run(JSON.stringify({
+   permit_id:permitId,request_id:id,report_date:DAY,bundle_sha256:bundleHash,archive_sha256:archiveHash,
+   publisher_scope_sha256:state.db.prepare('SELECT value FROM scope WHERE id=1').get().value,
+  }),id);
+  fixtureNative(state,config,{hash:bundleHash,bytes:original.length,file_id:'FFIRST',
+   permit:permitId,archive:archiveHash,through:'submit',source_ts:ts});
+  const publishedStage=message(`!ai-report stage-v2 ${id} ${bundleHash} ${permitId}`,ts,'FFIRST');
+  const altered=Buffer.from(original);altered[0]=32;
+  await scan(state,[publishedStage]);
+  const bad=await advanceSubmission(state,config,slackFor([publishedStage],async()=>altered),remote,now);
+  assert.ok(bad);
+  assert.equal(state.db.prepare('SELECT * FROM slack_staged_bundles').get(),undefined);
+  const good=await advanceSubmission(state,config,slackFor([publishedStage],async()=>original),remote,now+10000);
+  assert.equal(good,undefined);
+  assert.deepEqual(Buffer.from(state.db.prepare('SELECT bytes FROM slack_staged_bundles').get().bytes),original);
+ }finally{state.close();}
+});
 
 for(const paged of [false,true])test(`native ${paged?'paged revision waits for authenticated delivery':'ordinary revision enters existing report flow'} without replacing daily staging`,async()=>{
  const files=new Map(FILES),meta=[...files.keys()].find(p=>p.endsWith('/report.json'));

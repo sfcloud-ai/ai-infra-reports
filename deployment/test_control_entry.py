@@ -442,7 +442,7 @@ class ControlTests(unittest.TestCase):
         (self.root / 'active.json').write_text(json.dumps({'commit': self.before}))
         config = {'control': str(self.root), 'state': str(self.root)}
         with patch.dict(publisher.os.environ, {'REPORT_CD_EXPECTED_SHA': self.target}), \
-                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'snapshot'), \
+                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'validate_active_ledger'), \
                 patch.object(publisher, 'select_candidate', return_value={'commit': 'c' * 40}), \
                 patch.object(publisher, 'stage') as stage:
             with self.assertRaisesRegex(publisher.Deferred, 'superseded'):

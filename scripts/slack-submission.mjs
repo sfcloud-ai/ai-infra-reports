@@ -1,6 +1,6 @@
 import {assembleReportParts,REPORT_PART_BYTES,reportPartName,pendingSubmissionClause,pendingSubmissionPhase} from './report-bundle-parts.mjs';
 import {permittedReportBytes} from './research-control.mjs';
-import {digest} from './archive.mjs';
+import {digest,validReportEventKeys} from './archive.mjs';
 import {requireCompleteEdition} from './page-delivery.mjs';
 import {stagingTable,originalRunId,assertPageAdmission,pageRevisionReserved,assertPageCorrectionDelivery} from './research-page-authority.mjs';
 // Opt-in, host-persistent staging. Slack is the data transport, not an executor.
@@ -176,6 +176,10 @@ export async function advanceSubmission(state,config,slack,query=queryScheduled,
    requireCompleteEdition(bundle.report);
    if(stored){requireThat(stored.hash===row.hash&&stored.report_date===date&&Buffer.from(stored.bytes).equals(bytes),'Original staged bytes cannot change');}
    else{
+    // A previously issued permit and completion intent bind the original
+    // package, including an event key a rollback reader cannot newly admit.
+    requireThat(validReportEventKeys(bundle.report.entries),'Invalid report event key');
+    requireThat((expected??permittedReportBytes(db,proof.run_id,proof.permit)).equals(bytes),'Original permitted bundle bytes differ');
     if(page)checkPage(bundle);
     else{requireThat(!db.prepare('SELECT 1 FROM slack_staged_bundles WHERE report_date=?').get(date),'Date already staged');await emptyDay(state,config,row,date,query,clock);}
    }

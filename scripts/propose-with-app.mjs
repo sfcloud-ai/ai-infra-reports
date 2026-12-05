@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {readReports} from "./archive.mjs";
 import {GitHub,operationError} from "./github.mjs";
-import {propose,reconcileProposal} from "./propose.mjs";
+import {propose,reconcileProposal,reconcileGatedProposal} from "./propose.mjs";
 import {withProducerToken} from "./producer-token.mjs";
 
 export async function proposeWithApp(bundle,expectedBase,identity,{ready=false,admittedReportSha256,fetcher=fetch,now=Date.now,createAPI=token=>new GitHub(token)}={}) {
@@ -17,11 +17,14 @@ export async function proposeWithApp(bundle,expectedBase,identity,{ready=false,a
 
 // Historical name retained for callers. Public evidence needs no installation
 // token, including when the previous attempt could not confirm token revocation.
-export async function reconcileProposalWithApp(bundle,expectedBase,identity,{admittedReportSha256,fetcher=fetch,createAPI=()=>new GitHub(undefined,{readOnly:true,fetcher})}={}) {
+export async function reconcileProposalWithApp(bundle,expectedBase,identity,{admittedReportSha256,requireGitGate=false,fetcher=fetch,createAPI=()=>new GitHub(undefined,{readOnly:true,fetcher})}={}) {
  if(!/^[a-f0-9]{40}$/.test(expectedBase)||!(bundle instanceof Map)||bundle.size===0)throw operationError("Report bundle and exact main SHA required",{stage:"proposal_input",code:"validation"});
  if(!Number.isSafeInteger(identity?.appId)||identity.appId<=0||!Number.isSafeInteger(identity?.mergerAppId)||identity.mergerAppId<=0||identity.appId===identity.mergerAppId)throw operationError("Independent pinned Producer and Merger App IDs required",{stage:"proposal_input",code:"identity_mismatch"});
  const api=createAPI();
- try {return await reconcileProposal(api,bundle,expectedBase,{admittedReportSha256});}
+ try {
+  const reconcile=requireGitGate?reconcileGatedProposal:reconcileProposal;
+  return await reconcile(api,bundle,expectedBase,{admittedReportSha256});
+ }
  finally {await api.close();}
 }
 

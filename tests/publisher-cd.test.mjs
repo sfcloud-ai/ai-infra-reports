@@ -6,13 +6,18 @@ test("publisher CD source, ledger and interrupted-deployment guards",()=>{
  // The real POSIX mode/fsync test runs in required Linux validation; Windows
  // still runs every platform-neutral control transition without blanket skips.
  const controls=process.platform==="win32"?"deployment.test_control_entry.ControlTests":"deployment.test_control_entry";
- const result=spawnSync(process.platform==="win32"?"python":"python3",["-B","-m","unittest","deployment.test_publisher_cd",controls,"-v"],{encoding:"utf8",timeout:60000});
+ const modules=["deployment.test_publisher_cd",controls,...(process.platform==="win32"?[]:["deployment.test_direct_research_entry"])];
+ const result=spawnSync(process.platform==="win32"?"python":"python3",["-B","-m","unittest",...modules,"-v"],{encoding:"utf8",timeout:60000});
  assert.ifError(result.error);
  assert.equal(result.status,0,result.stdout+result.stderr);
  assert.match(result.stderr,/\bOK\b/);
  if(process.platform==="win32"){
-   assert.match(result.stderr,/test_competing_deployment_and_activation_defer_without_mutating .* skipped 'Linux deployment lock'/);
-   assert.match(result.stderr,/\bOK \(skipped=1\)/);
+   const skipCounts={};
+   for(const [,reason] of result.stderr.matchAll(/ skipped '([^']+)'\s*$/gm)){
+     skipCounts[reason]=(skipCounts[reason]??0)+1;
+   }
+   assert.deepEqual(skipCounts,{"Linux atomic file flags":8,"Linux deployment lock":1,"Linux Publisher ledger lock":9});
+   assert.match(result.stderr,/\bOK \(skipped=18\)/);
  }else{
    assert.doesNotMatch(result.stderr,/skipped=/);
  }
