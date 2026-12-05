@@ -773,6 +773,38 @@ class RecoveryTests(unittest.TestCase):
         tick.assert_not_called()
         recovery.assert_not_called()
 
+    def test_forward_deadline_resumes_original_without_fencing_candidate(self):
+        self.unit.write_bytes(self.old_unit)
+        self.record["phase"] = "drained"
+        pending = self.root / "pending.json"
+        pending.unlink()
+        staged = self.operation / "release"
+        staged.mkdir()
+        (staged / ".publisher-cd-release.json").write_text(json.dumps({"commit": self.target}))
+        before = cd.snapshot(self.database)
+        original = str(Path(self.config["base"]) / "releases" / self.before)
+        statuses = [{"ActiveState": "inactive", "MainPID": "0"},
+                    {"ActiveState": "active", "MainPID": "456", "WorkingDirectory": original}]
+
+        def expired(config):
+            pending.write_text(json.dumps(self.record))
+            cd.check_forward_deadline()
+
+        with patch.dict(os.environ, {"REPORT_CD_FORWARD_UNTIL_NS": "0"}), \
+                patch.object(cd, "_tick", side_effect=expired), \
+                patch.object(cd, "properties", side_effect=statuses), patch.object(cd, "run") as command, \
+                patch.object(cd, "health", return_value=True), patch.object(cd, "compatibility") as compatibility, \
+                patch.object(cd, "save", side_effect=lambda p, v: p.write_text(json.dumps(v))):
+            result = cd.tick(self.config)
+
+        self.assertEqual(result, {"status": "deferred", "reason": "application_forward_deadline_expired", "commit": self.before})
+        self.assertEqual(cd.snapshot(self.database), before)
+        self.assertFalse(pending.exists())
+        self.assertFalse(staged.exists())
+        self.assertFalse((self.root / "blocked.json").exists())
+        compatibility.assert_not_called()
+        command.assert_called_once_with(["/bin/systemctl", "start", cd.SERVICE])
+
     def test_unconfirmed_original_drain_never_restarts_or_signals_again(self):
         current = {"ActiveState": "active", "MainPID": "123", "WorkingDirectory": str(Path(self.config["base"]) / "releases" / self.before)}
         with patch.object(cd, "properties", return_value=current), patch.object(cd, "run") as command:

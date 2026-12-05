@@ -1,7 +1,7 @@
 """固定主机入口：拉取通过 CI 的公开 main，在隔离环境验证后排空切换。"""
 
 import base64
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import datetime
 import hashlib
 import io
@@ -130,6 +130,10 @@ RECOVERY_SUCCESSOR_SCHEMA = {
 
 class Deferred(Exception):
     """只读条件尚未满足，本轮不切换服务。"""
+
+
+class ForwardDeadline(Deferred):
+    """The stable entry exhausted the budget before application activation."""
 
 
 class CommandFailure(ValueError):
@@ -317,8 +321,23 @@ def fenced_intake_is_ineligible(database, fence, row):
                 and grant[2] == file_id and (not grant[3] or grant[3] == source))
 
 
-def snapshot(path, settled=True, *, fingerprint=True):
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
+@contextmanager
+def ledger_connection(path, *, readonly=True, forward=False):
+    endpoint = path.as_uri() + "?mode=ro" if readonly else path
+    timeout = forward_timeout(5) if forward else 5
+    with closing(sqlite3.connect(endpoint, uri=readonly, timeout=timeout)) as database:
+        if forward:
+            database.set_progress_handler(forward_deadline_passed, 4096)
+        try:
+            yield database
+        except sqlite3.OperationalError:
+            if forward:
+                check_forward_deadline()
+            raise
+
+
+def snapshot(path, settled=True, *, fingerprint=True, forward=False):
+    with ledger_connection(path, forward=forward) as database:
         database.execute("PRAGMA query_only=ON")
         database.execute("BEGIN")
         if database.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -666,7 +685,7 @@ def run(arguments, timeout=30, cwd=None):
     return result.stdout.decode().strip()
 
 
-def container(config, work, arguments, network="none", uid=None, extra=(), readonly=False):
+def container(config, work, arguments, network="none", uid=None, extra=(), readonly=False, forward=False):
     name = "report-cd-" + uuid.uuid4().hex
     user = str(config["validation_uid"] if uid is None else uid)
     group = str(config["gid"]) if uid == config["uid"] else user
@@ -680,8 +699,13 @@ def container(config, work, arguments, network="none", uid=None, extra=(), reado
     command += list(extra) + ["--entrypoint", "/usr/bin/env", config["image"], "-i",
         "PATH=/node/bin:/git/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp",
         "REPORT_GIT_BIN=/git/bin/git", "GIT_EXEC_PATH=/git/libexec/git-core", "NODE_ENV=test"] + arguments
+    timeout = forward_timeout(900, reserve=30) if forward else 900
     try:
-        return run(command, timeout=900)
+        return run(command, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if forward and timeout < 900:
+            raise ForwardDeadline("application_forward_deadline_expired") from None
+        raise
     finally:
         subprocess.run(["/usr/bin/docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=30, check=False)
@@ -1004,29 +1028,32 @@ def cancellation_settlement_runtime_required(database):
 HOST_ARCHIVE_CAPABILITY = "const host=await import('./scripts/research-control.mjs');if(host.HOST_ARCHIVE_RECEIPT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
 
 
-def compatibility(config, release, operation, expected):
+def compatibility(config, release, operation, expected, *, forward=False):
     """仅打开隔离的账本副本，不提供生产凭据或网络。"""
     probe = operation / ("probe-" + uuid.uuid4().hex)
     probe.mkdir(mode=0o700)
     database = probe / "handoff.sqlite"
-    with closing(sqlite3.connect((Path(config["state"]) / "handoff.sqlite").as_uri() + "?mode=ro", uri=True)) as source:
+    with ledger_connection(Path(config["state"]) / "handoff.sqlite", forward=forward) as source:
         source.execute("BEGIN")
         if expected is None:
             pages = source.execute("PRAGMA page_count").fetchone()[0]
             size = pages * source.execute("PRAGMA page_size").fetchone()[0]
             if shutil.disk_usage(probe).free < size + 2 * 1024 ** 3:
                 raise Deferred("insufficient_release_capacity")
-        with closing(sqlite3.connect(database)) as target:
-            source.backup(target)
+        with ledger_connection(database, readonly=False, forward=forward) as target:
+            if forward:
+                source.backup(target, pages=128, sleep=0.05, progress=check_backup_progress)
+            else:
+                source.backup(target)
             # 副本先关闭 WAL；避免只读指纹检查留下 root 拥有的 WAL/SHM。
             if target.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
                 raise ValueError("isolated_copy_journal_not_reset")
-    copied_fingerprint = snapshot(database)
+    copied_fingerprint = snapshot(database, forward=forward)
     if expected is None:
         expected = copied_fingerprint
     elif copied_fingerprint != expected:
         raise ValueError("state_changed_during_backup")
-    with closing(sqlite3.connect(database)) as isolated:
+    with ledger_connection(database, forward=forward) as isolated:
         needs_report_parts = isolated.execute("SELECT 1 FROM sqlite_master WHERE name='research_control_report_parts'").fetchone() is not None
         needs_archive_recovery = archive_recovery_runtime_required(isolated)
         needs_host_archive = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone()
@@ -1056,7 +1083,7 @@ def compatibility(config, release, operation, expected):
         script += HOST_ARCHIVE_CAPABILITY
         # A prior compatible controller already validates the candidate's full
         # Node provenance; explicitly reject rollback to a v1-only reader.
-        with closing(sqlite3.connect(database)) as isolated:
+        with ledger_connection(database, forward=forward) as isolated:
             if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,85,1)=':'").fetchone():
                 script += "if(host.HOST_ARCHIVE_UNKNOWN_POST_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
             if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,49,9)='complete:'").fetchone():
@@ -1087,8 +1114,9 @@ def compatibility(config, release, operation, expected):
         script += "const budget=await import('./scripts/research-control.mjs');if(budget.LAYERED_RESEARCH_BUDGET_VERSION!==1)throw Error('layered_budget_requires_compatible_release');"
     script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));}finally{s.close();}"
     container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
-              extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release))
-    if snapshot(database) != expected:
+              extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release),
+              forward=forward)
+    if snapshot(database, forward=forward) != expected:
         raise ValueError("automatic_state_migration_not_supported")
 
 
@@ -1108,8 +1136,30 @@ def require_drain_budget():
     require_forward_budget("REPORT_CD_DRAIN_BY_NS", "insufficient_application_rollback_window")
 
 
+def forward_timeout(limit, *, reserve=0):
+    deadline = os.environ.get("REPORT_CD_FORWARD_UNTIL_NS")
+    if deadline is None:
+        return limit
+    seconds = (int(deadline) - time.monotonic_ns()) / 10**9 if re.fullmatch(r"[0-9]{1,20}", deadline) else 0
+    if seconds <= reserve:
+        raise ForwardDeadline("application_forward_deadline_expired")
+    return min(limit, seconds - reserve)
+
+
+def forward_deadline_passed():
+    try:
+        check_forward_deadline()
+    except ForwardDeadline:
+        return True
+    return False
+
+
 def check_forward_deadline():
-    require_forward_budget("REPORT_CD_FORWARD_UNTIL_NS", "application_forward_deadline_expired")
+    forward_timeout(float("inf"))
+
+
+def check_backup_progress(*_):
+    check_forward_deadline()
 
 
 def discard_undrained_release(operation, commit):
@@ -1200,17 +1250,18 @@ def _tick(config):
         time.sleep(1)
     else:
         raise ValueError("publisher_drain_unconfirmed")
-    expected = snapshot(Path(config["state"]) / "handoff.sqlite")
+    expected = snapshot(database, forward=True)
     record.update(phase="drained", state_sha256=expected)
     save(pending, record)
     check_forward_deadline()
-    compatibility(config, operation / "release", operation, expected)
+    compatibility(config, operation / "release", operation, expected, forward=True)
     check_forward_deadline()
-    compatibility(config, Path(old["WorkingDirectory"]), operation, expected)
+    compatibility(config, Path(old["WorkingDirectory"]), operation, expected, forward=True)
     check_forward_deadline()
     if select_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
         raise ValueError("drained_deployment_inputs_changed")
-    check_forward_deadline()
+    # Reserve the bounded systemd start and health checks before installing any candidate.
+    forward_timeout(1, reserve=450)
     record["phase"] = "activation_intent"
     save(pending, record)
     os.replace(operation / "release", release)
@@ -1219,12 +1270,10 @@ def _tick(config):
     run(["/bin/systemctl", "daemon-reload"])
     record["phase"] = "start_intent"
     save(pending, record)
-    check_forward_deadline()
     started_after = datetime.datetime.now(datetime.timezone.utc)
     run(["/bin/systemctl", "start", SERVICE])
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
-        check_forward_deadline()
         status = properties()
         if (status["ActiveState"] == "active" and status["MainPID"] != "0"
                 and status["WorkingDirectory"] == str(release)
@@ -1240,7 +1289,7 @@ def _tick(config):
     raise ValueError("publisher_health_requires_reconciliation")
 
 
-def recover_known_attempt(config):
+def recover_known_attempt(config, *, forward_deferred=False):
     """本轮失败后先核对真实进程与落盘结果，再恢复兼容旧代码；不恢复数据库。"""
     control = Path(config["control"])
     pending = control / "pending.json"
@@ -1269,7 +1318,9 @@ def recover_known_attempt(config):
             time.sleep(1)
     if status["MainPID"] != "0" or status["ActiveState"] not in ("inactive", "failed"):
         raise ValueError("rollback_drain_unconfirmed")
-    if record["phase"] == "drain_intent" and digest(unit) == record["before_unit_sha256"]:
+    resume_original = (record["phase"] == "drain_intent"
+                       or forward_deferred and record["phase"] == "drained")
+    if resume_original and digest(unit) == record["before_unit_sha256"]:
         database = Path(config["state"]) / "handoff.sqlite"
         snapshot(database, settled=False)
         resumable_original(database)
@@ -1284,10 +1335,19 @@ def recover_known_attempt(config):
             if (status["ActiveState"] == "active" and status["MainPID"] != "0"
                     and status["WorkingDirectory"] == str(before)
                     and health(config, record["before"], after=started_after, pid=status["MainPID"])):
-                record["phase"] = "deferred_original_resumed"
+                reason = "work_arrived_during_drain"
+                if forward_deferred:
+                    reason = "application_forward_deadline_expired"
+                record.update(phase="deferred_original_resumed", reason=reason)
                 save(operation / "completed.json", record)
                 pending.unlink()
-                return {"status": "deferred", "reason": "work_arrived_during_drain", "commit": record["before"]}
+                if forward_deferred:
+                    try:
+                        discard_undrained_release(operation, record["target"])
+                    except (OSError, ValueError):
+                        record["staging_cleanup"] = "inspect_retained_staging"
+                        save(operation / "completed.json", record)
+                return {"status": "deferred", "reason": reason, "commit": record["before"]}
             if status["ActiveState"] in ("failed", "inactive"):
                 break
             time.sleep(2)
@@ -1326,6 +1386,10 @@ def tick(config):
         raise ValueError("cd_operation_requires_read_only_reconciliation")
     try:
         return _tick(config)
+    except ForwardDeadline:
+        if pending.exists():
+            return recover_known_attempt(config, forward_deferred=True)
+        raise
     except Exception:
         if pending.exists():
             return recover_known_attempt(config)

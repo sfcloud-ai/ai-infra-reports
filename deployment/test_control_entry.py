@@ -345,6 +345,30 @@ class ControlTests(unittest.TestCase):
                 with self.assertRaisesRegex(publisher.Deferred, 'application_forward_deadline_expired'):
                     publisher.check_forward_deadline()
 
+    def test_forward_deadline_interrupts_a_running_ledger_scan(self):
+        database = self.root / 'scan.sqlite'
+        with publisher.ledger_connection(database, readonly=False):
+            pass
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(10**9)}):
+            with patch.object(publisher.time, 'monotonic_ns', side_effect=[0, 10**9, 10**9]):
+                with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
+                    with publisher.ledger_connection(database, forward=True) as conn:
+                        conn.execute('WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000) SELECT sum(i) FROM n').fetchone()
+            with publisher.ledger_connection(database) as conn:
+                self.assertEqual(conn.execute('SELECT 1').fetchone(), (1,))
+
+    def test_forward_container_reserves_time_for_its_cleanup(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        timed_out = publisher.subprocess.TimeoutExpired('fixture', 70)
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
+                patch.object(publisher.time, 'monotonic_ns', return_value=0), \
+                patch.object(publisher, 'run', side_effect=timed_out) as command, \
+                patch.object(publisher.subprocess, 'run') as cleanup:
+            with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
+                publisher.container(config, self.root, ['test'], forward=True)
+        self.assertEqual(command.call_args.kwargs['timeout'], 70)
+        self.assertEqual(cleanup.call_args.kwargs['timeout'], 30)
+
     def test_expired_staging_releases_only_undrained_candidate(self):
         operation = self.root / 'operation'
         staged = operation / 'release'
