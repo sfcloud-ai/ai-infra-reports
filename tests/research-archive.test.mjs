@@ -18,7 +18,7 @@ import {handoffTick,validateConfig} from '../scripts/run-handoff.mjs';
 import {advanceHandoff} from '../scripts/handoff-worker.mjs';
 import {encodeBundle,verifyReportPublication} from '../scripts/report-handoff.mjs';
 import {submitDirectReport,directReportStatus,reviseDirectReport} from '../scripts/direct-report-submission.mjs';
-import {digest,readReports} from '../scripts/archive.mjs';
+import {digest,readReports,REPOSITORY} from '../scripts/archive.mjs';
 import {advanceScheduledDelivery} from '../scripts/scheduled-delivery-bridge.mjs';
 import {installScheduledTables} from '../scripts/scheduled-delivery-state.mjs';
 import {stageFile} from '../scripts/slack-stage-cli.mjs';
@@ -605,10 +605,10 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    await chmod(dbPath,0o600);
    await writeFile(liveConfig,JSON.stringify({...config,direct_cutover:directCutover,state_dir:dir,scheduled_delivery:scheduler}),{mode:0o600});
    const main=fileURLToPath(new URL('../scripts/direct-research-archive.mjs',import.meta.url));
-   const call=spawnSync(process.execPath,[main,liveConfig,'submit',id,args.owner,String(args.epoch),args.permitId],{encoding:'utf8',timeout:15000});
-   assert.equal(call.status,1,call.stdout+call.stderr);
-   assert.equal(JSON.parse(call.stdout).code,'direct_report_admission_disabled');
    await writeFile(join(dir,'handoff.lock'),'',{mode:0o600,flag:'wx'});
+   const call=spawnSync(process.execPath,[main,liveConfig,'submit',id,args.owner,String(args.epoch),args.permitId],{encoding:'utf8',timeout:15000});
+   assert.equal(call.status,0,call.stdout+call.stderr);
+   assert.equal(JSON.parse(call.stdout).already_admitted,true);
    const historical=spawnSync(process.execPath,[main,liveConfig,'publication',id,uuid],{encoding:'utf8',timeout:15000});
    assert.equal(historical.status,0,historical.stdout+historical.stderr);
    const readback=JSON.parse(historical.stdout);
@@ -647,7 +647,29 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
   },DAY),/through the Git gate/);
   assert.equal(state.get(id).phase,'received');
   await advanceHandoff(state,id,{reconcileProposal:async()=>checked},DAY);
-  assert.equal(state.move(id,'pr_open','merged',{...state.get(id).detail,commit}),true);
+  const base='7'.repeat(40),recoveredHead='6'.repeat(40);
+  const recovered={...checked,sha:recoveredHead,url:checked.url.replace(/42$/,'43'),validation_run_id:102};
+  const recovery={...args,publicationBase:base};
+  await assert.rejects(submitDirectReport(db,config,recovery,()=>assert.fail('must reuse existing admission'),()=>now,
+   async()=>({outcome:'blocked'})),/through the Git gate/);
+  assert.equal(state.get(id).detail.pr,checked.url);
+  const reprojected=await submitDirectReport(db,config,recovery,()=>assert.fail('must reuse existing admission'),()=>now,
+   async(items,newBase,_identity,options)=>{
+    assert.deepEqual(items,files);assert.equal(newBase,base);
+    assert.deepEqual(options.previousPublication,{base:'a'.repeat(40),pr:checked.url,head:checked.sha});
+    return recovered;
+   });
+  assert.equal(reprojected.receipt_id,admit.receipt_id);
+  assert.equal((await submitDirectReport(db,config,recovery,()=>assert.fail(),()=>now)).publication_base_sha,base);
+  assert.deepEqual(state.get(id).bytes,bundle);
+  assert.equal(state.get(id).detail.previous_publications[0].pr,checked.url);
+  assert.equal(db.prepare('SELECT count(*) n FROM jobs').get().n,1);
+  const git={readPR:async()=>({number:43,state:'closed',merged:true,head:{sha:recoveredHead,repo:{full_name:REPOSITORY}},
+   base:{ref:'main',repo:{full_name:REPOSITORY}}}),readMergeCommit:async()=>commit,
+   readCommit:async sha=>({sha,parents:[{sha:base}],tree:{sha:'5'.repeat(40)}})};
+  await assert.rejects(advanceHandoff(state,id,{...git,readCommit:async sha=>({sha,parents:[{sha:'a'.repeat(40)}],tree:{sha:'5'.repeat(40)}})},DAY),
+   /exact proposed tree and base/);
+  await advanceHandoff(state,id,git,DAY);
   await assert.rejects(advanceHandoff(state,id,{verify:async()=>({
    publication_status:'verified',commit,bundle_sha256:'0'.repeat(64),
   })},DAY),/Publication proof mismatch/);

@@ -84,6 +84,20 @@ export async function reconcileProposal(api,bundle,expectedBase,{admittedReportS
 // Mirror the ordinary validate workflow used by the existing Git publication
 // gate, using authenticated repository facts rather than a local gate summary.
 export async function reconcileGatedProposal(api,bundle,expectedBase,options){
+ const former=options?.previousPublication;
+ if(former){
+  const previous=incomingFiles(bundle,former.base);
+  const ancestry=await api.request('GET',PREFIX+'/compare/'+former.base+'...'+expectedBase);
+  if(ancestry?.status!=='ahead'||ancestry.base_commit?.sha!==former.base||ancestry.merge_base_commit?.sha!==former.base)
+   return {outcome:'blocked',reason:'publication_base_not_descendant'};
+  const matches=await pulls(api,previous),pr=matches[0];
+  const previousNumber=Number(PR_URL.exec(pr?.html_url??'')?.[1]);
+  if(former.pr&&(!pr||pr.html_url!==former.pr||pr.head?.sha!==former.head)||
+     pr&&(pr.state!=='closed'||pr.merged_at!==null||pr.number!==previousNumber||!SHA.test(pr.head?.sha??'')||
+      pr.head?.ref!==previous.branch||pr.head.repo?.full_name!==REPOSITORY||
+      pr.base?.ref!=='main'||pr.base.repo?.full_name!==REPOSITORY))
+   return {outcome:'blocked',reason:'original_publication_not_closed'};
+ }
  const proposal=await reconcileProposal(api,bundle,expectedBase,{...options,requireCurrentBase:true});
  if(proposal.outcome!=='published')return proposal;
  const number=Number(PR_URL.exec(proposal.url)[1]), workflowPath='.github/workflows/validate.yml';

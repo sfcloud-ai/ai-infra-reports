@@ -3,7 +3,7 @@ import {digest,REPOSITORY} from './archive.mjs';
 import {directResearchArchiveRun,validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery,pageRevisionReserved,originalRunId} from './research-page-authority.mjs';
 import {requireCompleteEdition} from './page-delivery.mjs';
-import {canonicalRequestDate,decodeBundle,requireThat,requireReportEventKeyIntake} from './report-handoff.mjs';
+import {canonicalRequestDate,decodeBundle,requireThat,requireReportEventKeyIntake,SHA} from './report-handoff.mjs';
 import {permittedDirectReportBytes} from './research-control.mjs';
 import {producerInspection} from './producer-inspect.mjs';
 import {queryScheduled} from './scheduled-delivery-bridge.mjs';
@@ -11,9 +11,9 @@ import {reconcileProposalWithApp} from './propose-with-app.mjs';
 
 const TRANSPORT='t4_direct_publication_v1';
 const PR=new RegExp('^https://github.com/'+REPOSITORY+'/pull/[1-9][0-9]*$');
-async function publishedCandidate(bundle,config,lookup=reconcileProposalWithApp,admittedReportSha256){
- const result=await lookup(bundle.files,bundle.data.expected_base_sha,
-  {appId:config.producer_app_id,mergerAppId:config.merger_app_id},{requireGitGate:true,admittedReportSha256});
+async function publishedCandidate(bundle,config,lookup=reconcileProposalWithApp,{base=bundle.data.expected_base_sha,previousPublication,admittedReportSha256}={}){
+ const result=await lookup(bundle.files,base,
+  {appId:config.producer_app_id,mergerAppId:config.merger_app_id},{requireGitGate:true,previousPublication,admittedReportSha256});
  requireThat(result?.outcome==='published'&&result.reused===true&&PR.test(result.url)&&/^[a-f0-9]{40}$/.test(result.sha)&&
   Number.isSafeInteger(result.validation_run_id)&&result.validation_run_id>0,
   'Exact report PR must first be published through the Git gate');
@@ -40,20 +40,30 @@ function existing(db,id,permit){
 }
 // Under the shared publisher lock. A report is already archived and signed off;
 // copy the exact permitted bytes into the same queue the scheduler uses.
-export async function submitDirectReport(db,config,{id,owner,epoch,permitId},query=queryScheduled,now=Date.now,lookup){
+export async function submitDirectReport(db,config,{id,owner,epoch,permitId,publicationBase},query=queryScheduled,now=Date.now,lookup){
  const permit=binding(db,id,owner,epoch,permitId,now());
- const prior=existing(db,id,permit);if(prior)return prior;
+ const prior=existing(db,id,permit);if(prior&&!publicationBase)return prior;
  const bytes=permittedDirectReportBytes(db,id,permit),bundle=await decodeBundle(bytes,{forPublication:true});
  requireThat(digest(bytes)===permit.bundle_sha256&&bundle.data.request_id===id&&bundle.report.date===permit.report_date&&
   bundle.report.revision===1&&bundle.data.prompt_commit_sha===permit.prompt_commit_sha,'Permitted original bytes differ');
  requireCompleteEdition(bundle.report);
+ const frozenBase=bundle.data.expected_base_sha;
+ const currentJob=prior&&db.prepare('SELECT phase,detail FROM jobs WHERE id=?').get(id);
+ const currentDetail=currentJob&&JSON.parse(currentJob.detail);
+ const oldBase=currentDetail?.publication_base_sha??frozenBase;
+ const base=publicationBase??oldBase;
+ requireThat(SHA.test(base),'Invalid publication base');
+ if(prior&&base===oldBase)return {...prior,publication_base_sha:base};
+ const previousPublication=base===oldBase?undefined:{base:oldBase,pr:currentDetail?.pr,head:currentDetail?.head};
+ if(prior)requireThat(currentJob.phase==='pr_open'&&PR.test(currentDetail.pr)&&SHA.test(currentDetail.head)&&
+  !currentDetail.commit&&!currentDetail.proof,'Original publication already merged or cannot be reconciled');
  const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));
- const publication=await publishedCandidate(bundle,config,lookup,admittedReportSha256);
+ const publication=await publishedCandidate(bundle,config,lookup,{base,previousPublication,admittedReportSha256});
  const started=now(),sourceTs=(started/1000).toFixed(6);
  const state={db,metadata(id){const row=db.prepare("SELECT id,hash,source_ts,phase,detail FROM jobs WHERE id=?").get(id);return row?{...row,detail:JSON.parse(row.detail)}:null;}};
- const inspection=await producerInspection(state,config,{kind:'inspect',query_id:randomUUID(),request_id:id,
+ const inspection=prior?null:await producerInspection(state,config,{kind:'inspect',query_id:randomUUID(),request_id:id,
   report_date:permit.report_date,bundle_sha256:permit.bundle_sha256},sourceTs,query,now,{directDate:true});
- requireThat(inspection.complete===true&&inspection.publisher===null&&inspection.publisher_day.length===0&&
+ if(!prior)requireThat(inspection.complete===true&&inspection.publisher===null&&inspection.publisher_day.length===0&&
   inspection.scheduler===null&&inspection.scheduler_day_claim===null,'Original date is occupied');
  db.exec('BEGIN IMMEDIATE');
  try{
@@ -61,13 +71,24 @@ export async function submitDirectReport(db,config,{id,owner,epoch,permitId},que
   requireThat(current.bundle_sha256===permit.bundle_sha256&&current.archive_sha256===permit.archive_sha256&&
    current.audit_sha256===permit.audit_sha256,'Original permit changed');
   const replay=existing(db,id,current);
+  if(prior){
+   const replaced={...currentDetail,...publication,publication_base_sha:base,
+    previous_publications:[...(currentDetail.previous_publications??[]),
+     {base:oldBase,pr:currentDetail.pr,head:currentDetail.head,validation_run_id:currentDetail.validation_run_id}]};
+   requireThat(db.prepare("UPDATE jobs SET detail=? WHERE id=? AND phase='pr_open' AND detail=?")
+    .run(JSON.stringify(replaced),id,currentJob.detail).changes===1,'Original publication changed during reconciliation');
+   db.exec('COMMIT');
+   return {...replay,publication_base_sha:base};
+  }
   if(replay){db.exec('COMMIT');return replay;}
   requireThat(db.prepare('SELECT count(*) n FROM jobs').get().n<1000,'Publisher capacity reached');
   const source='t4-direct-submit:'+permitId;
   db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'pr_open',?)").run(id,permit.bundle_sha256,source,bytes,
-   JSON.stringify({intake_transport:TRANSPORT,permit_id:permitId,archive_sha256:permit.archive_sha256,...publication}));
+   JSON.stringify({intake_transport:TRANSPORT,permit_id:permitId,archive_sha256:permit.archive_sha256,...publication,
+    ...(previousPublication?{publication_base_sha:base}:{})}));
   db.exec('COMMIT');
-  return {status:'admitted',request_id:id,bundle_sha256:permit.bundle_sha256,receipt_id:source,phase:'pr_open',already_admitted:false};
+  return {status:'admitted',request_id:id,bundle_sha256:permit.bundle_sha256,receipt_id:source,phase:'pr_open',already_admitted:false,
+   ...(publicationBase?{publication_base_sha:base}:{})};
  }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
