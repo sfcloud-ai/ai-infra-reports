@@ -1,5 +1,6 @@
 import {validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery} from './research-page-authority.mjs';
+import {permittedDirectReportBytes} from './research-control.mjs';
 import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
@@ -7,7 +8,9 @@ const PR=new RegExp("^https://github.com/"+REPOSITORY+"/pull/([1-9][0-9]*)$");
 // An interrupted write must be reconciled before the original request advances.
 export async function advanceHandoff(state,id,io,schedulerActivation){
  let job=state.get(id);requireThat(job,"Unknown request");
+ const direct=job.detail.intake_transport==='t4_direct_publication_v1';
  if(["sending","receipt_unknown"].includes(job.phase)){
+  requireThat(!direct,"Direct publication cannot recover a Slack receipt");
   requireThat(typeof io.findReceipt==='function',"Unresolved external mutation; operator reconciliation required");
   const found=await io.findReceipt(job.source_ts,{schema_version:"1.0",status:"published",...job.detail.proof,pr:job.detail.pr});
   if(found){requireThat(/^\d{10}\.\d{6}$/.test(found),"Reconciled receipt timestamp missing");state.move(id,job.phase,"receipt_sent",{...job.detail,receipt_ts:found});}
@@ -15,10 +18,17 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  }
  const bundle=await decodeBundle(job.bytes);
  requireThat(bundle.hash===job.hash&&bundle.data.request_id===id,"Admitted report identity changed");
+ if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent'){
+  const row=state.db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id);
+  const permit=row?.permit?JSON.parse(row.permit):null;
+  requireThat(permit?.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
+   validPublisherSource(state.db,job,job.detail)&&permittedDirectReportBytes(state.db,id,permit).equals(job.bytes),
+   'Direct publication settlement differs from admitted bundle');
+ }
  // A compatible rollback can finish a job that the later writer admitted.
  // Public proposal entry points do not supply this durable admission binding.
  const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));
- if(job.detail.intake_transport==='t4_direct_publication_v1'&&!job.detail.validation_run_id&&
+ if(direct&&!job.detail.validation_run_id&&
     ['received','proposing','proposal_unknown','pr_open','merged','verified'].includes(job.phase)){
   requireThat(typeof io.reconcileProposal==='function','Exact report PR must first be published through the Git gate');
   assertPageCorrectionDelivery(state.db,bundle,schedulerActivation);
@@ -96,7 +106,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   const proof=await io.verify(job.detail.commit,bundle);
   requireThat(proof.publication_status==="verified"&&proof.commit===job.detail.commit&&proof.bundle_sha256===job.hash,"Publication proof mismatch");
   const detail={...job.detail,proof};
-  if(detail.intake_transport==='t4_direct_publication_v1'){
+  if(direct){
    requireThat(validPublisherSource(state.db,job,detail),
      'Direct publication receipt binding differs');
    state.move(id,'verified','receipt_sent',{...detail,receipt_transport:'t4_direct_publication_v1',receipt_id:job.source_ts});

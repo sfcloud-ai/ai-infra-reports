@@ -600,6 +600,19 @@ test('direct publication admits only the existing permitted bytes and records Pa
   assert.deepEqual(state.get(id).bytes,bundle);
   assert.equal((await submitDirectReport(db,config,args,()=>assert.fail('Already admitted'),()=>now)).already_admitted,true);
   const commit='8'.repeat(40);
+  const permit=permitResult.run.permit;
+  const badOldAudit=auditFor(digest(bundle),files.get(reportPath));
+  const oldAudit=JSON.parse(badOldAudit);
+  delete oldAudit.editor_publication;
+  const oldAuditBytes=Buffer.from(JSON.stringify(oldAudit));
+  const oldArchive=save([['bundle.json',bundle],['audit.json',oldAuditBytes]]);
+  const setPermit=value=>db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run(JSON.stringify(value),id);
+  setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+  await assert.rejects(advanceHandoff(state,id,{
+   readPR:()=>assert.fail('An obsolete permit cannot query PR or release delivery'),
+  },DAY),/publication_editor_signoff_binding/);
+  assert.equal(state.get(id).phase,'pr_open');
+  setPermit(permit);
   const admitted=state.get(id);
   assert.equal(state.move(id,'pr_open','received',{...admitted.detail,validation_run_id:undefined}),true);
   await assert.rejects(advanceHandoff(state,id,{
