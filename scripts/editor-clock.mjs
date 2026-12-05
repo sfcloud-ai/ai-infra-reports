@@ -59,7 +59,8 @@ export function commitEditorClock(db,id,commandId,request,now){
   const authority=dispatchFor(db,id,operation_id);
   requireClock(authority);
   const {grant,dispatch}=authority,execution=digest(execution_secret);
-  const start=phase==='start'?sample:record(db,id,operation_id,'start')?.value;
+  const original=phase==='finish'?record(db,id,operation_id,'start'):null;
+  const start=phase==='start'?sample:original?.value;
   requireClock(start?.clock==='node_hrtime_v1'&&start.host_clock_version===DIRECT_EDITOR_CLOCK_VERSION&&
    start.execution_sha256===execution&&start.grant_command_id===dispatch.command_id&&start.grant_revision===grant.run.revision&&start.epoch===grant.run.epoch&&
    start.input_sha256===dispatch.input_sha256&&start.reserved_seconds===dispatch.reserved_seconds&&ns.test(start.start_monotonic_ns??'')&&
@@ -67,7 +68,6 @@ export function commitEditorClock(db,id,commandId,request,now){
   const began=Date.parse(start.started_at);
   requireClock(Number.isFinite(began));
   if(phase==='finish'){
-   const original=record(db,id,operation_id,'start');
    const finished=Date.parse(sample.finished_at);
    requireClock(original&&sample.stage_start_sha256===original.receipt.clock_sha256&&ns.test(sample.end_monotonic_ns??'')&&Number.isFinite(finished));
    const elapsed=Number(BigInt(sample.end_monotonic_ns)-BigInt(start.start_monotonic_ns))/1e9;
@@ -83,13 +83,17 @@ export function commitEditorClock(db,id,commandId,request,now){
   const run=db.prepare('SELECT owner_id,epoch,lease_until FROM research_control_runs WHERE request_id=?').get(id);
   const op=db.prepare('SELECT phase,owner_id,epoch FROM research_control_ops WHERE request_id=? AND operation_id=?').get(id,operation_id);
   const issued=Math.round(Number(grant.direct_grant.issued_at)*1000);
+  const deadline=phase==='start'?Math.min(grant.direct_grant.dispatch_deadline_ms,now+start.reserved_seconds*1000):
+   original.receipt.execution_deadline_ms;
+  const latest=phase==='start'?Math.min(grant.run.lease_until,issued+60000):deadline;
   requireClock(run&&same(run,grant.run,['owner_id','epoch'])&&op?.phase==='intent'&&same(op,run,['owner_id','epoch'])&&
-   now>=issued&&now<Math.min(run.lease_until,grant.run.lease_until,grant.direct_grant.dispatch_deadline_ms,phase==='start'?issued+60000:Infinity)&&
+   now>=(original?.receipt.committed_at_ms??issued)&&now<Math.min(run.lease_until,latest,deadline)&&
    db.prepare('SELECT count(*) n FROM research_control_commands').get().n<100000);
   // The process-only finish credential is never stored in a command or receipt.
   const saved=Buffer.from(JSON.stringify({action,request_id,command_id,operation_id,phase,clock_base64}));
   const receipt={status:'editor_clock_committed',command_transport:'t4_direct_control_v1',request_id:id,operation_id,
-   command_id:commandId,phase,clock_base64,clock_sha256:digest(raw),committed_at_ms:now,dispatch_granted:false};
+   command_id:commandId,phase,clock_base64,clock_sha256:digest(raw),committed_at_ms:now,execution_deadline_ms:deadline,
+   lease_until_ms:run.lease_until,dispatch_granted:false};
   db.prepare('INSERT INTO research_control_commands VALUES(?,?,?,?,?)').run(commandId,id,digest(saved),saved,JSON.stringify(receipt));
   db.exec('COMMIT');
   return receipt;
@@ -98,8 +102,7 @@ export function commitEditorClock(db,id,commandId,request,now){
 
 export function editorClockSettlement(db,id,op,result,stored){
  if(op.kind!=='model'||op.operation_key!=='editor'||!dispatchFor(db,id,op.operation_id))return;
- // A failed or timed out attempt may retain its partial evidence without a finish.
- if(['failed','timeout'].includes(result.stage_status??result.status))return;
+ // Every measured settlement, including failures, needs the original finish.
  const start=record(db,id,op.operation_id,'start'),finish=record(db,id,op.operation_id,'finish');
  const prefix='editor/'+op.operation_id+'/stage-';
  requireClock(start&&finish&&stored.files.some(f=>f.path===prefix+'start.json'&&Buffer.from(f.data).equals(start.raw))&&

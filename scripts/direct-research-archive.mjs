@@ -29,8 +29,9 @@ export function parseDirectArchiveArgs(args){
   return {operation,id,commandId:token,hash:four,length:Number(five),previousHash:six};
  }
  if(['dispatch','source-prepare','source-start','source-expiry'].includes(operation)){
-  need(args.length===5&&UUID.test(four??'')&&HASH.test(five??''),'invalid_direct_archive_args');
-  return {operation,id,command_id:token,operation_id:four,receipt_hash:five};
+  const hosted=operation==='dispatch'&&six==='editor-clock-v1';
+  need((args.length===5||args.length===6&&hosted)&&UUID.test(four??'')&&HASH.test(five??''),'invalid_direct_archive_args');
+  return {operation,id,command_id:token,operation_id:four,receipt_hash:five,...(hosted?{editor_clock_version:1}:{})};
  }
  if(operation==='command-receipt'){
   need(args.length===4&&UUID.test(four??''),'invalid_direct_archive_args');

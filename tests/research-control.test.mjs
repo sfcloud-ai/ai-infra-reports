@@ -2597,17 +2597,29 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
 }
 test('opted-in Editor settles once using the exact host clock pair from the original request',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
+ const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256}=await import('../scripts/repository-research-inputs.mjs');
  const s=setup();
  try{
-  const run=start(s,layeredPlan()),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
-  selectDirectResearchArchive(s.db,config,auth,now);
+  installResearchRecovery(s.db,'hosted editor clock test');
+  const plan=JSON.parse(layeredPlan());
+  plan.files[HOSTED_EDITOR_CLOCK_INPUT]=HOSTED_EDITOR_CLOCK_SHA256;
   const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const base64=Buffer.from(JSON.stringify(plan)).toString('base64');
+  assert.equal(execute(s,command('claim',{plan_base64:base64})).code,'direct_editor_clock_plan_required');
+  const claimed=direct(command('claim',{plan_base64:base64}),now);
+  assert.equal(claimed.status,'claimed',claimed.code);
+  const frozen=direct(command('inputs',{},claimed.run),now);
+  assert.equal(frozen.status,'committed',frozen.code);
+  const run=frozen.run,auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
   const op=source('editor','model'),scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
+  assert.equal(direct(command('reserve',{operations:[op]},run),now).code,'direct_editor_clock_plan_required');
   const reserve=command('reserve',{operations:[op],editor_clock_version:1},run);
   const grant=direct(reserve,now);
   assert.equal(grant.direct_grant.editor_clock_version,1);
-  const dispatch=consumeDirectDispatch(s.db,config,{id,command_id:reserve.command_id,operation_id:op.operation_id,
-   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256},now+1);
+  const claim={id,command_id:reserve.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256};
+  assert.throws(()=>consumeDirectDispatch(s.db,config,claim,now+1),/direct_editor_clock_client_required/);
+  const dispatch=consumeDirectDispatch(s.db,config,{...claim,editor_clock_version:1},now+1);
   const secret='c'.repeat(64);
   // The two machines' wall clocks are independent.
   const began=new Date(now-15000).toISOString(),ended=new Date(now-14000).toISOString();
@@ -2623,10 +2635,10 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
    return commitEditorClock(s.db,id,command_id,{action:EDITOR_CLOCK_ACTION,request_id:id,command_id,
     operation_id:op.operation_id,phase,clock_base64:raw.toString('base64'),execution_secret:secret},t);
   };
-  const stage=Buffer.from(JSON.stringify({...first,...finish,stage_status:'ok',status:'ok'}));
   const pair=[['start.json',startBytes],['finish.json',finishBytes]];
   let head=null;
-  const finishAttempt=(files,t)=>{
+  const finishAttempt=(files,t,status='ok')=>{
+   const stage=Buffer.from(JSON.stringify({...first,...finish,stage_status:status,status}));
    const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
     request_id:id,report_date:DAY,previous_sha256:head,files:[...files,['result.json',stage]].map(([path,data])=>
      ({path:'editor/'+op.operation_id+'/stage-'+path,sha256:digest(data),content_base64:data.toString('base64')}))}));
@@ -2637,14 +2649,29 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
   };
   assert.equal(commit('start',startBytes,now+10).dispatch_granted,false);
   assert.equal(finishAttempt(pair,now+12).code,'direct_editor_clock_binding');
+  assert.equal(finishAttempt(pair,now+14,'failed').code,'direct_editor_clock_binding');
   assert.equal(commit('finish',finishBytes,now+1010).dispatch_granted,false);
   assert.equal(finishAttempt([pair[0],['finish.json',Buffer.concat([finishBytes,Buffer.from(' ')])]],now+1012).code,'direct_editor_clock_binding');
   const valid=finishAttempt(pair,now+1014);
   assert.equal(valid.status,'committed',valid.code);
   assert.equal(valid.run.charged_seconds,1);
-  const repeated=direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
-   archive_sha256:head,file_sha256:digest(stage),native_result:null},valid.run),now+1016);
+  const repeated=direct(command('settle',{operation_id:op.operation_id,outcome:'unknown',elapsed_seconds:null,
+   archive_sha256:null,file_sha256:null,native_result:null},valid.run),now+1016);
   assert.equal(repeated.code,'operation_unsettled');
+ }finally{s.close();}
+});
+
+test('older frozen direct plan cannot opt in to hosted Editor timing',()=>{
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan());
+  selectDirectResearchArchive(s.db,config,{request_id:id,owner_id:ownerA,epoch:run.epoch},now);
+  const op=source('editor','model');
+  const direct=args=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(command('reserve',args,run))),now);
+  assert.equal(direct({operations:[op],editor_clock_version:1}).code,'direct_editor_clock_plan_required');
+  const grant=direct({operations:[op]});
+  assert.equal(grant.dispatch_granted,true);
+  assert.equal(grant.direct_grant.editor_clock_version,undefined);
  }finally{s.close();}
 });
 

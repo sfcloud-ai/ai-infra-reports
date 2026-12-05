@@ -1168,6 +1168,11 @@ def direct_source_dispatch_runtime_required(db):
 
 
 def editor_clock_runtime_required(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_runs'").fetchone():
+        if db.execute("""SELECT 1 FROM research_control_runs
+            WHERE json_extract(CAST(plan AS TEXT), '$.files."ai_brief/resources/editor-clock-v1.json"') IS NOT NULL
+            LIMIT 1""").fetchone() is not None:
+            return True
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_commands'").fetchone():
         return False
     return db.execute("""SELECT 1 FROM research_control_commands

@@ -127,7 +127,9 @@ async function authorizeDirectOperation(grantPath,timingPath,operation,{host,req
  requireLiveDirectGrant(r,monotonic()-timing.request_started_ms+1000);
  const identity=[r.request_id,r.command_id,operation,timing.receipt_sha256];
  let authorize=()=>requireLiveDirectGrant(r,monotonic()-timing.request_started_ms+1000);
- let receipt=await request(host,[prepareSource?'source-prepare':'dispatch',...identity]);
+ const hosted=r.direct_grant.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION;
+ if(hosted)need(!prepareSource&&member.kind==='model'&&member.key==='editor','editor_host_clock_unconfirmed');
+ let receipt=await request(host,[prepareSource?'source-prepare':'dispatch',...identity,...(hosted?['editor-clock-v1']:[])]);
  // Only the trusted entry's explicit pre-dispatch lock rejection is retryable.
  if(lockBusy(receipt))
   throw new DirectDispatchNotStarted('handoff_lock_busy');
@@ -222,7 +224,10 @@ function observedEditorClock(receipt,id,operation,phase){
  need(receipt?.status==='editor_clock_committed'&&receipt.command_transport==='t4_direct_control_v1'&&
   receipt.request_id===id&&receipt.operation_id===operation&&receipt.phase===phase&&
   receipt.command_id===editorClockId(operation,phase)&&receipt.dispatch_granted===false&&
-  receipt.clock_base64===raw.toString('base64')&&raw.length<=2500&&receipt.clock_sha256===hash(raw),'editor_host_clock_unconfirmed');
+  receipt.clock_base64===raw.toString('base64')&&raw.length<=2500&&receipt.clock_sha256===hash(raw)&&
+  Number.isSafeInteger(receipt.committed_at_ms)&&Number.isSafeInteger(receipt.execution_deadline_ms)&&
+  Number.isSafeInteger(receipt.lease_until_ms)&&receipt.committed_at_ms<Math.min(receipt.execution_deadline_ms,receipt.lease_until_ms),
+  'editor_host_clock_unconfirmed');
  const sample=JSON.parse(raw);
  need(sample.request_id===id&&sample.operation_id===operation&&sample.stage==='editor','editor_host_clock_unconfirmed');
  return raw;
@@ -307,13 +312,18 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
     if(hosted){
      const secret=randomBytes(32).toString('hex');
      const {grant:originalGrant,...nativeDispatch}=context;
-     const started=Buffer.from(JSON.stringify({...editorClockFields(context,wall),native_dispatch:nativeDispatch,
+     const fields=editorClockFields(context,wall);
+     const started=Buffer.from(JSON.stringify({...fields,native_dispatch:nativeDispatch,
       host_clock_version:DIRECT_EDITOR_CLOCK_VERSION,execution_sha256:hash(secret)})+'\n');
      const committed=await sendEditorClock(round,id,operation,'start',started,secret);
+     const roundTripMs=Number(process.hrtime.bigint()-BigInt(fields.start_monotonic_ns))/1e6;
+     const deadlineMs=Math.min(context.reserved_seconds*1000,committed.execution_deadline_ms-committed.committed_at_ms);
      await writeEditorClock(extra,started,true);
      authorize();
+     const remainingMs=deadlineMs-Math.max(1000,roundTripMs)-Number(process.hrtime.bigint()-BigInt(fields.start_monotonic_ns))/1e6;
+     need(remainingMs>0,'editor_host_clock_unconfirmed');
      clockSession.start({...claimed,host_clock_version:DIRECT_EDITOR_CLOCK_VERSION,clock_receipt:committed});
-     await clockSession.finish(context.reserved_seconds);
+     await clockSession.finish(remainingMs);
      const timing=editorFinishSample(id,started,wall);
      const finished=Buffer.from(JSON.stringify(timing)+'\n');
      const finishReceipt=await sendEditorClock(round,id,operation,'finish',finished,secret);
@@ -416,9 +426,9 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
 if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
  try{
   const [host,...args]=process.argv.slice(2);
-  const clockSession={start:result=>console.log(JSON.stringify(result)),async finish(seconds){
+  const clockSession={start:result=>console.log(JSON.stringify(result)),async finish(remainingMs){
    const input=createInterface({input:process.stdin,terminal:false});
-   const timeout=setTimeout(()=>input.close(),seconds*1000);
+   const timeout=setTimeout(()=>input.close(),remainingMs);
    try{
     const line=await input[Symbol.asyncIterator]().next();
     need(!line.done&&line.value==='finish','editor_original_clock_session_closed');

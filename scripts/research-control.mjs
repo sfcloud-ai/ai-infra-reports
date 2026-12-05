@@ -16,7 +16,7 @@ import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEv
 import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
 import {DIRECT_EDITOR_CLOCK_VERSION,editorClockSettlement} from './editor-clock.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
-import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION} from './repository-research-inputs.mjs';
+import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION,hostedEditorClockPlan} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';
 import {archivedFollowup,followupPath,pdfFollowup,frozenPdfEvidenceAvailable,publicationFollowupsMatch} from './research-pdf-followup.mjs';
 import {MIGRATION_TABLE,MIGRATION_SCHEMA,migrationAuditValid,migratedPdf,requiresEditionMigration} from './edition-audit-migration.mjs';
@@ -779,6 +779,7 @@ function apply(db,c,now,config,commandHash,direct=false){
  }
  if(c.action==='claim'){
   need(exact(c.args,'plan_base64'),'claim_fields');const plan=decodeResearchPlan(c.args.plan_base64,c.request_id);
+  need(direct||!hostedEditorClockPlan(plan.value),'direct_editor_clock_plan_required');
   if(!run){
    if(isLayeredResearchPlan(plan.value))need(db.prepare("SELECT 1 FROM sqlite_master WHERE name='research_recovery_grants'").get(),'layered_budget_not_installed');
    need(c.expected_revision===0&&c.epoch===0,'initial_claim_revision');
@@ -828,6 +829,9 @@ function apply(db,c,now,config,commandHash,direct=false){
    clock===DIRECT_EDITOR_CLOCK_VERSION&&c.args.operations?.length===1&&
    c.args.operations[0]?.kind==='model'&&c.args.operations[0]?.key==='editor')&&
    Array.isArray(c.args.operations)&&c.args.operations.length>0&&c.args.operations.length<=8,'operation_batch');
+  if(clock!==undefined)need(hostedEditorClockPlan(plan),'direct_editor_clock_plan_required');
+  if(hostedEditorClockPlan(plan)&&c.args.operations.some(op=>op?.kind==='model'&&op.key==='editor'))
+   need(direct&&clock===DIRECT_EDITOR_CLOCK_VERSION,'direct_editor_clock_plan_required');
   for(const op of c.args.operations){
    need(exact(op,'operation_id,kind,key,input_sha256,input,max_seconds')&&string(op.operation_id,UUID)&&['source','model','native'].includes(op.kind)&&typeof op.key==='string'&&op.key.length>0&&op.key.length<=180&&string(op.input_sha256,HASH)&&integer(op.max_seconds,0,(budget?operationBudget({schema_version:'research_plan_v4',limits:budget.limits},op.kind):operationBudget(plan,op.kind))),'operation_fields');
    need(!db.prepare('SELECT 1 FROM research_control_ops WHERE operation_id=?').get(op.operation_id),'operation_id_used');
@@ -1086,7 +1090,7 @@ function sourceStartId(operation,stage='start'){
  const value=digest('direct_source_'+stage+'_v1:'+operation);
  return value.slice(0,8)+'-'+value.slice(8,12)+'-4'+value.slice(13,16)+'-8'+value.slice(17,20)+'-'+value.slice(20,32);
 }
-export function consumeDirectDispatch(db,config,{id,command_id,operation_id,receipt_hash,operation='dispatch'},now=Date.now()){
+export function consumeDirectDispatch(db,config,{id,command_id,operation_id,receipt_hash,operation='dispatch',editor_clock_version},now=Date.now()){
  need(['dispatch','source-prepare','source-start','source-expiry'].includes(operation),'direct_dispatch_action');
  need(assertResearchControl(db,config)&&directResearchArchiveRun(db,id),'direct_dispatch_scope');
  need(integer(now,1,Number.MAX_SAFE_INTEGER)&&now>=Number(config.research_control.activation_ts)*1000,'direct_dispatch_clock');
@@ -1098,6 +1102,7 @@ export function consumeDirectDispatch(db,config,{id,command_id,operation_id,rece
   need(grant&&JSON.parse(Buffer.from(original.bytes)).action==='reserve'&&grant.dispatch_granted===true&&
    grant.direct_grant?.transport==='t4_direct_control_v1'&&
    digest(JSON.stringify({type:'control_observed',result:grant})+'\n')===receipt_hash,'direct_dispatch_grant');
+  need(grant.direct_grant.editor_clock_version===editor_clock_version,'direct_editor_clock_client_required');
   const member=grant.operations.find(o=>o.operation_id===operation_id);
   const run=load(db,id),op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(id,operation_id);
   const expiring=operation==='source-expiry';

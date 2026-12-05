@@ -7,14 +7,18 @@ import {promisify} from 'node:util';
 import {producerCurlEnvironment} from './producer-upload-adapters.mjs';
 const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/;
 export const REPOSITORY_RESEARCH_INPUTS_VERSION=1;
+export const HOSTED_EDITOR_CLOCK_INPUT='ai_brief/resources/editor-clock-v1.json';
+export const HOSTED_EDITOR_CLOCK_SHA256='15ff3501455e49a2109daf5ff8b50f43a170431a5924be83eb6941977cc74a44';
+export const hostedEditorClockPlan=plan=>plan.files?.[HOSTED_EDITOR_CLOCK_INPUT]===HOSTED_EDITOR_CLOCK_SHA256;
 export const REPOSITORY_INPUT_PATHS=Object.freeze([
  ...['audit','delivery','editor','research','sources'].map(name=>'ai_brief/resources/prompts/'+name+'.md'),
  'reports/index.json'
 ]);
 export function repositoryResearchInputs(plan){
  requireThat(isRepositoryResearchPlan(plan)&&SHA.test(plan.prompt_commit_sha)&&SHA.test(plan.reports_commit_sha),'Pinned repository input plan required');
- requireThat(plan.files&&Object.keys(plan.files).sort().join()===REPOSITORY_INPUT_PATHS.slice().sort().join()&&Object.values(plan.files).every(hash=>typeof hash==='string'&&HASH.test(hash)),'Exact public repository input paths and hashes required');
- return REPOSITORY_INPUT_PATHS.map(path=>{
+ const paths=[...REPOSITORY_INPUT_PATHS,...(hostedEditorClockPlan(plan)?[HOSTED_EDITOR_CLOCK_INPUT]:[])];
+ requireThat(plan.files&&Object.keys(plan.files).sort().join()===paths.slice().sort().join()&&Object.values(plan.files).every(hash=>typeof hash==='string'&&HASH.test(hash)),'Exact public repository input paths and hashes required');
+ return paths.map(path=>{
   const prompt=path.startsWith('ai_brief/'),repository=prompt?'sfcloud-ai/ai-infra-brief':'sfcloud-ai/ai-infra-reports';
   const commit=prompt?plan.prompt_commit_sha:plan.reports_commit_sha;
   return {repository,commit,path,sha256:plan.files[path],url:`https://raw.githubusercontent.com/${repository}/${commit}/${path}`};
@@ -26,7 +30,7 @@ export function assertResearchOutputFiles(plan,files){
  requireThat(Array.isArray(files)&&files.every(file=>!paths.has(file.path)&&!hashes.has(file.sha256)),'Repository inputs must be references, not checkpoint files');
 }
 export function repositoryInputCachePath(path){
- requireThat(REPOSITORY_INPUT_PATHS.includes(path),'Unknown repository input');
+ requireThat(REPOSITORY_INPUT_PATHS.includes(path)||path===HOSTED_EDITOR_CLOCK_INPUT,'Unknown repository input');
  return path==='reports/index.json'?'history.json':path.replace('ai_brief/resources/','');
 }
 export async function fetchRepositoryInput(input,{run=promisify(execFile),environment=process.env,onDiagnostic=()=>{}}={}){

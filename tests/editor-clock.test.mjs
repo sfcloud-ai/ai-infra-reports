@@ -24,11 +24,11 @@ for(const lose of ['none','start','finish'])test('hosted Editor clock recovers e
   CREATE TABLE research_control_ops(request_id TEXT,operation_id TEXT,phase TEXT,owner_id TEXT,epoch INTEGER);`);
  const save=(key,body,result)=>db.prepare('INSERT INTO research_control_commands VALUES(?,?,?,?,?)').run(key,id,sha(body),body,JSON.stringify(result));
  const input=bytes({request_id:id,stage:'editor',sources:[]}),input_sha256=sha(input);
- const now=Date.now(),issued_at=(now/1000).toFixed(6),lease_until=now+900000;
+ const now=Date.now(),issued_at=(now/1000).toFixed(6),lease_until=now+(lose==='none'?5000:900000);
  const run={owner_id:owner,epoch:1,revision:12,lease_until};
  const grant={request_id:id,command_id:command,dispatch_granted:true,run,
   operations:[{operation_id:operation,kind:'model',key:'editor',input_sha256}],
-  direct_grant:{transport:'t4_direct_control_v1',issued_at,dispatch_deadline_ms:lease_until,editor_clock_version:1}};
+  direct_grant:{transport:'t4_direct_control_v1',issued_at,dispatch_deadline_ms:now+900000,editor_clock_version:1}};
  const grantBytes=bytes({type:'control_observed',result:grant}),receipt_hash=sha(grantBytes);
  const dispatch={status:'dispatch_consumed',request_id:id,command_id:command,operation_id:operation,receipt_hash,
   kind:'model',key:'editor',input_sha256,input:lose==='finish'?{previous_operation_id:owner}:null,
@@ -37,17 +37,25 @@ for(const lose of ['none','start','finish'])test('hosted Editor clock recovers e
  db.prepare('INSERT INTO research_control_ops VALUES(?,?,?,?,?)').run(id,operation,'intent',owner,1);
  save(command,bytes({action:'reserve'}),grant);
  let hostRequests=[];
- const request=async(_host,[verb,rid,key,last],body)=>{
+ const request=async(_host,[verb,rid,key,last,_receipt,protocol],body)=>{
   hostRequests.push(verb);
   assert.equal(rid,id);
   if(verb==='command-receipt')return {request_id:id,query_id:key,...researchCommandReceipt(db,id,last)};
   if(verb==='dispatch'){
+   assert.equal(protocol,'editor-clock-v1');
    if(++dispatches!==1)return {status:'not_confirmed'};
    save(operation,bytes({action:'direct_dispatch',request_id:id,command_id:command,operation_id:operation,receipt_hash}),dispatch);
    return dispatch;
   }
   assert.equal(verb,'control');
-  const packet=JSON.parse(body),result=commitEditorClock(db,id,key,packet,Date.now());
+  const packet=JSON.parse(body);
+  let time=Date.now();
+  if(lose==='none'&&packet.phase==='finish'){
+   time=now+6000;
+   assert.throws(()=>commitEditorClock(db,id,key,packet,time),/direct_editor_clock_binding/);
+   db.prepare('UPDATE research_control_runs SET lease_until=? WHERE request_id=?').run(now+900000,id);
+  }
+  const result=commitEditorClock(db,id,key,packet,time);
   if(packet.phase===lose)throw Error('lost_original_reply');
   return result;
  };
@@ -58,6 +66,7 @@ for(const lose of ['none','start','finish'])test('hosted Editor clock recovers e
   await unlink(start);
   const op={kind:'model',operation_key:'editor',operation_id:operation};
   assert.throws(()=>editorClockSettlement(db,id,op,{stage_status:'ok'},{files:[]}),/direct_editor_clock_binding/);
+  assert.throws(()=>editorClockSettlement(db,id,op,{stage_status:'failed'},{files:[]}),/direct_editor_clock_binding/);
  }};
  try{
   await writeFile(grantFile,grantBytes);
@@ -92,6 +101,7 @@ for(const lose of ['none','start','finish'])test('hosted Editor clock recovers e
    const prefix='editor/'+operation+'/stage-',op={kind:'model',operation_key:'editor',operation_id:operation};
    const result={...began,...ended,stage_status:'ok'},files=[{path:prefix+'start.json',data:first},{path:prefix+'finish.json',data:second}];
    editorClockSettlement(db,id,op,result,{files});
+   editorClockSettlement(db,id,op,{...result,stage_status:'failed'},{files});
    assert.throws(()=>editorClockSettlement(db,id,op,{...result,elapsed_seconds:1},{files}),/direct_editor_clock_binding/);
    assert.throws(()=>editorClockSettlement(db,id,op,result,{files:files.slice(0,1)}),/direct_editor_clock_binding/);
    assert.equal((await directClient('test-t4',recover,request)).status,'editor_clock_recovered');

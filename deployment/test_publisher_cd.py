@@ -1847,6 +1847,11 @@ class DirectActiveLedgerTests(unittest.TestCase):
                 db.execute("DELETE FROM research_control_commands")
                 db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps(receipt),))
                 self.assertEqual(cd.editor_clock_runtime_required(db), needed)
+        with connection(":memory:") as db:
+            db.execute("CREATE TABLE research_control_runs(plan BLOB)")
+            db.execute("INSERT INTO research_control_runs VALUES (?)",
+                       (json.dumps({"files": {"ai_brief/resources/editor-clock-v1.json": "a" * 64}}).encode(),))
+            self.assertTrue(cd.editor_clock_runtime_required(db))
 
     def test_dotted_event_key_guard_requires_durable_publication_evidence(self):
         def packet(key):
