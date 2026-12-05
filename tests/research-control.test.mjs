@@ -2595,6 +2595,59 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
  }finally{s.close();}
 });
 }
+test('opted-in Editor settles once using the exact host clock pair from the original request',async()=>{
+ const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan()),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const op=source('editor','model'),scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
+  const reserve=command('reserve',{operations:[op],editor_clock_version:1},run);
+  const grant=direct(reserve,now);
+  assert.equal(grant.direct_grant.editor_clock_version,1);
+  const dispatch=consumeDirectDispatch(s.db,config,{id,command_id:reserve.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256},now+1);
+  const secret='c'.repeat(64);
+  // The two machines' wall clocks are independent.
+  const began=new Date(now-15000).toISOString(),ended=new Date(now-14000).toISOString();
+  const first={...scope,clock:'node_hrtime_v1',host_clock_version:1,execution_sha256:digest(secret),
+   grant_command_id:reserve.command_id,grant_revision:grant.run.revision,epoch:grant.run.epoch,
+   input_sha256:op.input_sha256,reserved_seconds:op.max_seconds,native_dispatch:dispatch,
+   started_at:began,start_monotonic_ns:'1000000000'};
+  const startBytes=Buffer.from(JSON.stringify(first));
+  const finish={...scope,stage_start_sha256:digest(startBytes),finished_at:ended,end_monotonic_ns:'2000000000',elapsed_seconds:1};
+  const finishBytes=Buffer.from(JSON.stringify(finish));
+  const commit=(phase,raw,t)=>{
+   const command_id=editorClockId(op.operation_id,phase);
+   return commitEditorClock(s.db,id,command_id,{action:EDITOR_CLOCK_ACTION,request_id:id,command_id,
+    operation_id:op.operation_id,phase,clock_base64:raw.toString('base64'),execution_secret:secret},t);
+  };
+  const stage=Buffer.from(JSON.stringify({...first,...finish,stage_status:'ok',status:'ok'}));
+  const pair=[['start.json',startBytes],['finish.json',finishBytes]];
+  let head=null;
+  const finishAttempt=(files,t)=>{
+   const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+    request_id:id,report_date:DAY,previous_sha256:head,files:[...files,['result.json',stage]].map(([path,data])=>
+     ({path:'editor/'+op.operation_id+'/stage-'+path,sha256:digest(data),content_base64:data.toString('base64')}))}));
+   head=digest(wire);
+   assert.equal(receiveDirectResearchArchive(s.db,config,auth,head,wire,t).hash,head);
+   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+    archive_sha256:head,file_sha256:digest(stage),native_result:null},grant.run),t+1);
+  };
+  assert.equal(commit('start',startBytes,now+10).dispatch_granted,false);
+  assert.equal(finishAttempt(pair,now+12).code,'direct_editor_clock_binding');
+  assert.equal(commit('finish',finishBytes,now+1010).dispatch_granted,false);
+  assert.equal(finishAttempt([pair[0],['finish.json',Buffer.concat([finishBytes,Buffer.from(' ')])]],now+1012).code,'direct_editor_clock_binding');
+  const valid=finishAttempt(pair,now+1014);
+  assert.equal(valid.status,'committed',valid.code);
+  assert.equal(valid.run.charged_seconds,1);
+  const repeated=direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+   archive_sha256:head,file_sha256:digest(stage),native_result:null},valid.run),now+1016);
+  assert.equal(repeated.code,'operation_unsettled');
+ }finally{s.close();}
+});
+
 test('direct v3 cannot turn a body with Slack-style sibling metadata into a zero-dispatch settlement',()=>{
  const s=setup();
  try{
