@@ -3168,6 +3168,86 @@
       "revision": 1,
       "fingerprint": "99d1d34c6bd37706297b22087a467bc3fbe286f43e66b55343add082992482fc",
       "content_sha256": "c0371b9bfadd4161ded991c926129168ccc67c6fcfc8413c03dd34cd7d6ac8ff"
+    },
+    {
+      "id": "2026-12-04-deepinfer-closed-and-infra-index-20261204",
+      "event_key": "deepinfer-closed-and-infra-index-20261204",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "bb768a37eaf1a056cefc31d96e6fd78e1ccd8bc9b4f3471cd196dd865bb838b1",
+      "content_sha256": "f682e46e0fdc4c839ad570c46f3f37818d9aba0ac617243ef765034b03796cb5"
+    },
+    {
+      "id": "2026-12-04-lerobot-pr-5606",
+      "event_key": "lerobot-pr-5606",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "1fc7a8b483de2f8757473fcf72258a12a7caf30e075f67a9462240b6b5f2bd53",
+      "content_sha256": "289cbf85cfd172a6d48aa260f1bb9a1d8bec73ee6b0e3e8efa015768d6cde95b"
+    },
+    {
+      "id": "2026-12-04-nvidia-alpamayo-2-edge-robotics-posttrain-20261203",
+      "event_key": "nvidia-alpamayo-2-edge-robotics-posttrain-20261203",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "0863bc42eef2c38b58cd08e083bbe80cb4d6038396e7412eb02a6f70b168c8a4",
+      "content_sha256": "a4d174920aec34e8ebc8006a44ebaf4acd2c447a8d4ed451c77a150a2d069625"
+    },
+    {
+      "id": "2026-12-04-nvidia-cuda-135-tile-simt-preview-20261203",
+      "event_key": "nvidia-cuda-135-tile-simt-preview-20261203",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "16320b786449243bc99ea61bf1c8f68c59f935fa07b42fd17ac7e8f9d39c4526",
+      "content_sha256": "7e2449e1e9c37decde8bac05779217a5cc74a48e6e462fb9d3fe690608f37938"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52081",
+      "event_key": "sglang-pr-52081",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "8bdf0761f801e03d42a92640f25f70ebcdb9e1607b360c2a8a16f659dda731a1",
+      "content_sha256": "5bda56ca16c11c4c6ea7dc6621d60bc0eb687395c77304578fdb8d527a4ba32e"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52402",
+      "event_key": "sglang-pr-52402",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "1f2990feefb7dde2c2dbfc4cb598d27e178ef2d076a1307070612b4eac78c398",
+      "content_sha256": "8d0a0b87d2958b67fbd2e6d8b79ec6794a818f96b4b4e8568bcc2f9ab083c348"
+    },
+    {
+      "id": "2026-12-04-sglang-pr-52465",
+      "event_key": "sglang-pr-52465",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "fbf0930e590bbaf64bf02497e115e47026664d777e210619eefd26cb9b53b71f",
+      "content_sha256": "d1d03d07eeb11db22eb1d34f91f52701892808a5d7a169009704dfd001608e88"
+    },
+    {
+      "id": "2026-12-04-vllm-pr-68682",
+      "event_key": "vllm-pr-68682",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "6547cfbe6201cbdac04539dc18d5b164501238af81226954f5b1e76f59c1fb56",
+      "content_sha256": "e706bf518b9419e67443e35ed0cfe0b5787ddf17a4199da7834712cde8ad90b1"
+    },
+    {
+      "id": "2026-12-04-vllm-pr-70540",
+      "event_key": "vllm-pr-70540",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "2710599c4cca2469f885c507c7388316f50f995af8a0b593a1a85c2ffdc49124",
+      "content_sha256": "0237ddb0709f541efc10979f203c5c4b767192d1b0e374c4a713e19d5d780841"
+    },
+    {
+      "id": "2026-12-04-vllm-pr-71276",
+      "event_key": "vllm-pr-71276",
+      "date": "2026-12-04",
+      "revision": 1,
+      "fingerprint": "fab77bd5cfbe6d09d0b95cb6291a4a94b54274781e9f82672c8378573c420442",
+      "content_sha256": "3473cb91898d09289d244f4b30b290bcc750923eb61c0a07bbec7f3da06bc14d"
     }
   ]
 }
