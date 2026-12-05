@@ -1838,7 +1838,9 @@ class DirectActiveLedgerTests(unittest.TestCase):
         with connection(":memory:") as db:
             self.assertFalse(cd.direct_publication_gate_required(db, {}))
             self.assertTrue(cd.direct_publication_gate_required(db, {"direct_cutover": {"fixture": True}}))
-            db.execute("CREATE TABLE jobs(phase TEXT, detail TEXT)")
+            db.execute("CREATE TABLE jobs(phase TEXT, bytes BLOB)")
+            self.assertFalse(cd.direct_publication_gate_required(db, {}))
+            db.execute("ALTER TABLE jobs ADD COLUMN detail TEXT")
             for phase, transport, needed in (
                 ("received", "slack", False),
                 ("received", "t4_direct_publication_v1", True),
@@ -1846,7 +1848,7 @@ class DirectActiveLedgerTests(unittest.TestCase):
                 ("receipt_sent", "t4_direct_publication_v1", False),
             ):
                 db.execute("DELETE FROM jobs")
-                db.execute("INSERT INTO jobs VALUES (?,?)", (phase, json.dumps({"intake_transport": transport})))
+                db.execute("INSERT INTO jobs (phase,detail) VALUES (?,?)", (phase, json.dumps({"intake_transport": transport})))
                 self.assertEqual(cd.direct_publication_gate_required(db, {}), needed)
 
     def test_hosted_editor_clock_requires_compatible_rollback_after_first_grant(self):

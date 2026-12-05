@@ -1176,10 +1176,11 @@ def direct_publication_gate_required(db, publisher_config):
     # protected if the service is restarted with the old route configured.
     if publisher_config.get("direct_cutover") is not None:
         return True
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone():
+    if not {"phase", "detail"} <= {column[1] for column in db.execute("PRAGMA table_info(jobs)")}:
         return False
     return db.execute("""SELECT 1 FROM jobs WHERE phase!='receipt_sent'
-        AND json_extract(detail,'$.intake_transport')='t4_direct_publication_v1' LIMIT 1""").fetchone() is not None
+        AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.intake_transport') END
+            ='t4_direct_publication_v1' LIMIT 1""").fetchone() is not None
 
 
 def validate_direct_gate_before_drain(config, database, rollback):
