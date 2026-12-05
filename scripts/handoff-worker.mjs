@@ -1,6 +1,6 @@
 import {validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery} from './research-page-authority.mjs';
-import {permittedDirectReportBytes} from './research-control.mjs';
+import {requireDirectInitialPublication} from './research-control.mjs';
 import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
@@ -24,13 +24,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  requireThat(!projected||direct&&bundle.report.revision===1&&SHA.test(projected)&&
   Number.isSafeInteger(job.detail.validation_run_id)&&job.detail.validation_run_id>0&&
   ['pr_open','merged','verified','receipt_sent'].includes(job.phase),'Invalid original publication base recovery');
- if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent'){
-  const row=state.db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id);
-  const permit=row?.permit?JSON.parse(row.permit):null;
-  requireThat(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
-   validPublisherSource(state.db,job,job.detail)&&permittedDirectReportBytes(state.db,id,permit).equals(job.bytes),
-   'Direct publication settlement differs from admitted bundle');
- }
+ if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent')requireDirectInitialPublication(state.db,job);
  // A compatible rollback can finish a job that the later writer admitted.
  // Public proposal entry points do not supply this durable admission binding.
  const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));

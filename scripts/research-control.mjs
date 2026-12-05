@@ -13,7 +13,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
 import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
-import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
+import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion,validPublisherSource} from './research-archive.mjs';
 import {DIRECT_EDITOR_CLOCK_VERSION,editorClockSettlement} from './editor-clock.mjs';
 export const DIRECT_EDITOR_CLOCK_RUNTIME_VERSION=1;
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
@@ -392,6 +392,13 @@ export function permittedDirectReportBytes(db,runId,permit){
  const {bundle,audit}=readPublicationBytes(db,run,permit,cache);
  requireEditorPublication(db,run,permit,bundle,audit,cache);
  return permittedReportBytes(db,runId,permit);
+}
+export function requireDirectInitialPublication(db,job){
+ const row=db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(job.id);
+ const permit=row?.permit?JSON.parse(row.permit):null;
+ requireThat(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
+  validPublisherSource(db,job,job.detail)&&permittedDirectReportBytes(db,job.id,permit).equals(job.bytes),
+  'Direct publication settlement differs from admitted bundle');
 }
 function nativeScope(db,run,input){
  need(!directResearchArchiveRun(db,run.request_id),'archive_transport_mismatch');

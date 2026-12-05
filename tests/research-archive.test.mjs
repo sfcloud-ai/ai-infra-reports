@@ -477,8 +477,11 @@ test('Linux direct archive CLI locks the existing ledger and resolves a discarde
 });
 
 
-for(const badReview of [null,'wrong grant','wrong request member'])test(
- badReview?`direct publication refuses a rehashed review with ${badReview}`:'direct publication admits only the existing permitted bytes and records Pages proof locally',async()=>{
+for(const scenario of ['admission','wrong grant','wrong request member','legacy receipt'])test(
+ scenario==='admission'?'direct publication admits only the existing permitted bytes and records Pages proof locally':
+ scenario==='legacy receipt'?'direct publication reconciles an older receipt without allowing fresh unverified delivery':
+ `direct publication refuses a rehashed review with ${scenario}`,async()=>{
+ const badReview=['wrong grant','wrong request member'].includes(scenario)?scenario:null;
  const dir=await mkdtemp(join(tmpdir(),'direct-publication-cli-')), dbPath=join(dir,'handoff.sqlite');
  const state=setup(dbPath),db=state.db,auth={request_id:id,owner_id:fixtureOwner,epoch:1};
  try{
@@ -664,11 +667,34 @@ for(const badReview of [null,'wrong grant','wrong request member'])test(
   assert.equal(directReportStatus(db,id).publication_base_sha,'7'.repeat(40));
   const delivery={request_id:id,report_date:DAY,report_commit:commit,bundle_sha256:hash,
    status:'sent',phase:'complete',parts_total:2,parts_sent:2,images:[{file_id:'scheduled-poster',status:'sent',error:null}]};
+  if(scenario==='legacy receipt'){
+   const saved=state.get(id);
+   const onlyStatus=async(_config,request)=>{
+    assert.deepEqual(request,{action:'status',request_id:id});return {status:'not_found'};
+   };
+   assert.equal(state.move(id,'receipt_sent','receipt_sent',{...saved.detail,validation_run_id:undefined}),true);
+   assert.equal((await advanceScheduledDelivery(state,config,onlyStatus)).phase,'reconcile_pending');
+   assert.equal(state.move(id,'receipt_sent','receipt_sent',saved.detail),true);
+   setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+   assert.equal((await advanceScheduledDelivery(state,config,onlyStatus)).phase,'reconcile_pending');
+   assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
+   const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
+    assert.deepEqual(request,{action:'status',request_id:id});return delivery;
+   });
+   assert.equal(alreadyDelivered.phase,'complete');
+   assert.equal(directReportStatus(db,id).delivery.parts_sent,2);
+   return;
+  }
   let checks=0;
   await handoffTick(state,{...config,direct_cutover:directCutover},null,{scheduleQuery:async(_config,request)=>{
-   assert.deepEqual(request,{action:'status',request_id:id});checks++;return delivery;
+   checks++;
+   if(checks===1){
+    assert.deepEqual(request,{action:'status',request_id:id});return {status:'not_found'};
+   }
+   assert.deepEqual(request,{action:'admit',request_id:id,report_commit:commit,bundle_base64:bundle.toString('base64')});
+   return delivery;
   },now:()=>now});
-  assert.equal(checks,1);
+  assert.equal(checks,2);
   assert.equal(directReportStatus(db,id).delivery_phase,'complete');
   assert.equal(directReportStatus(db,id).delivery.parts_sent,2);
  }finally{state.close();await rm(dir,{recursive:true,force:true});}

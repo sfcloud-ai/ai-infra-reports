@@ -12,6 +12,8 @@ import {inspectDay,dayCommand,DAY_PREFIX} from './producer-day.mjs';
 import {intakeStatus} from './publisher-inbox.mjs';
 import {submissionStatus} from './slack-submission.mjs';
 import {isOriginalManualRequest,originalManualDelivery} from './manual-delivery-fact.mjs';
+import {requireDirectInitialPublication} from './research-control.mjs';
+import {validPublisherSource} from './research-archive.mjs';
 export function statusImages(value){
  if(value===undefined)return [];
  requireThat(Array.isArray(value)&&value.length<=32,'Bounded image receipts required');
@@ -92,7 +94,8 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
   const job=state.get(id);
   // The direct worker validates the original Editor settlement and Git gate
   // before recording the receipt. A saved Pages proof alone cannot admit it.
-  if(job.detail.intake_transport==='t4_direct_publication_v1'&&job.phase!=='receipt_sent')continue;
+  const direct=job.detail.intake_transport==='t4_direct_publication_v1';
+  if(direct&&job.phase!=='receipt_sent')continue;
   const bundle=await decodeBundle(job.bytes);
   if(bundle.report.date<c.activation_date)continue;
   requireThat(job.detail.proof?.publication_status==='verified'&&job.detail.proof.bundle_sha256===job.hash&&job.detail.proof.commit===job.detail.commit,'Actual published source required before scheduling');
@@ -129,6 +132,13 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
     if(local.phase==='admission_pending'&&firstNoticeRejected(JSON.parse(local.result),JSON.parse(binding))){
      db.prepare("UPDATE scheduled_handoffs SET phase='awaiting_first_delivery' WHERE request_id=?").run(id);
      return {request_id:id,phase:'awaiting_first_delivery',wecom_status:'not_verified'};
+    }
+    if(direct){
+     // A terminal publication receipt can predate the current Git and
+     // Editor checks. Reconcile existing relay results, but gate fresh writes.
+     requireThat(validPublisherSource(db,job,job.detail)&&Number.isSafeInteger(job.detail.validation_run_id)&&
+      job.detail.validation_run_id>0,'Direct scheduler admission requires the original Git gate');
+     if(bundle.report.revision===1)requireDirectInitialPublication(db,job);
     }
     // Same original bytes and ID only. The receiver transaction makes admission
     // idempotent; it cannot duplicate sends or replace an earlier binding.
