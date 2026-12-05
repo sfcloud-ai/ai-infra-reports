@@ -1097,12 +1097,27 @@ def host_guard_present(path):
         return source.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone() is not None
 
 
+def require_forward_budget(name, reason):
+    deadline = os.environ.get(name)
+    if deadline is not None and (not re.fullmatch(r"[0-9]{1,20}", deadline)
+                                 or time.monotonic_ns() >= int(deadline)):
+        raise Deferred(reason)
+
+
 def require_drain_budget():
-    # A legacy direct invocation has no enclosing launcher deadline.
-    drain_by = os.environ.get("REPORT_CD_DRAIN_BY_NS")
-    if drain_by is not None and (not re.fullmatch(r"[0-9]{1,20}", drain_by)
-                                 or time.monotonic_ns() >= int(drain_by)):
-        raise Deferred("insufficient_application_rollback_window")
+    require_forward_budget("REPORT_CD_DRAIN_BY_NS", "insufficient_application_rollback_window")
+
+
+def check_forward_deadline():
+    require_forward_budget("REPORT_CD_FORWARD_UNTIL_NS", "application_forward_deadline_expired")
+
+
+def discard_undrained_release(operation, commit):
+    staged_release = operation / "release"
+    if (staged_release.resolve() != staged_release or not staged_release.is_dir()
+            or json.loads((staged_release / ".publisher-cd-release.json").read_text()) != {"commit": commit}):
+        raise ValueError("unexpected_deferred_staging_path")
+    shutil.rmtree(staged_release)
 
 
 def _tick(config):
@@ -1143,6 +1158,7 @@ def _tick(config):
                 if b'Error: host_archive_requires_compatible_release' in error.output.splitlines():
                     raise Deferred("host_archive_requires_manual_cutover") from None
                 raise
+    require_drain_budget()
     operation = control / (candidate["commit"] + "-" + uuid.uuid4().hex)
     operation.mkdir(mode=0o700)
     proof = stage(config, candidate, operation)
@@ -1166,7 +1182,11 @@ def _tick(config):
     before = unit.read_bytes()
     atomic(operation / "before.service", before)
     target = unit_for(before.decode(), release, Path(config["node"]), Path(config["publisher_config"]))
-    require_drain_budget()
+    try:
+        require_drain_budget()
+    except Deferred:
+        discard_undrained_release(operation, commit)
+        raise
     record = {"phase": "drain_intent", "before": current, "target": commit, "operation": str(operation),
               "pid": old["MainPID"], "config_sha256": proof["config_sha256"], "before_unit_sha256": proof["unit_sha256"],
               "target_unit_sha256": hashlib.sha256(target.encode()).hexdigest()}
@@ -1183,10 +1203,14 @@ def _tick(config):
     expected = snapshot(Path(config["state"]) / "handoff.sqlite")
     record.update(phase="drained", state_sha256=expected)
     save(pending, record)
+    check_forward_deadline()
     compatibility(config, operation / "release", operation, expected)
+    check_forward_deadline()
     compatibility(config, Path(old["WorkingDirectory"]), operation, expected)
+    check_forward_deadline()
     if select_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
         raise ValueError("drained_deployment_inputs_changed")
+    check_forward_deadline()
     record["phase"] = "activation_intent"
     save(pending, record)
     os.replace(operation / "release", release)
@@ -1195,10 +1219,12 @@ def _tick(config):
     run(["/bin/systemctl", "daemon-reload"])
     record["phase"] = "start_intent"
     save(pending, record)
+    check_forward_deadline()
     started_after = datetime.datetime.now(datetime.timezone.utc)
     run(["/bin/systemctl", "start", SERVICE])
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
+        check_forward_deadline()
         status = properties()
         if (status["ActiveState"] == "active" and status["MainPID"] != "0"
                 and status["WorkingDirectory"] == str(release)

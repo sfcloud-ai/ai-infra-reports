@@ -83,14 +83,16 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(control.current_record(self.root)[0], self.old)
         self.assertFalse((self.root / 'control-pending.json').exists())
 
-    def test_known_failure_or_application_rollback_blocks_the_same_candidate(self):
-        for status, code in [('blocked', 1), ('rolled_back', 0)]:
-            with self.subTest(status=status):
-                (self.root / 'control-blocked.json').unlink(missing_ok=True)
-                self.run_candidate(lambda *args: self.result(status, code))
-                self.assertEqual(control.current_record(self.root)[0], self.old)
-                with self.assertRaisesRegex(ValueError, 'previously_failed'):
-                    self.run_candidate(lambda *args: self.fail('不得重复失败候选'))
+    def test_verified_rollback_fences_candidate_but_generic_failure_does_not(self):
+        self.run_candidate(lambda *args: self.result('unavailable', 1))
+        self.assertFalse((self.root / 'control-blocked.json').exists())
+        rollback = SimpleNamespace(returncode=0, stdout=json.dumps({
+            'status': 'rolled_back', 'commit': self.before, 'failed_candidate': self.target,
+        }).encode())
+        self.run_candidate(lambda *args: rollback)
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        with self.assertRaisesRegex(ValueError, 'previously_failed'):
+            self.run_candidate(lambda *args: self.fail('不得重复失败候选'))
 
     def test_unknown_outcome_preserves_intent_and_never_repeats_execution(self):
         def timeout(*args):
@@ -273,7 +275,8 @@ class ControlTests(unittest.TestCase):
                 control.invoke(directory, self.target)
             control.revalidate(directory)
         self.assertEqual(run.call_args_list[0].kwargs['env']['REPORT_CD_DRAIN_BY_NS'], '2705000000000')
-        self.assertEqual(run.call_args_list[0].kwargs['timeout'], 7200)
+        self.assertEqual(run.call_args_list[0].kwargs['env']['REPORT_CD_FORWARD_UNTIL_NS'], '5405000000000')
+        self.assertNotIn('timeout', run.call_args_list[0].kwargs)
         for call in run.call_args_list:
             self.assertEqual(call.kwargs['env']['REPORT_CD_EXPECTED_SHA'], self.target)
             self.assertEqual(call.kwargs['env']['REPORT_CD_LEDGER_REVALIDATION_VERSION'], '1')
@@ -295,7 +298,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(control.current_record(self.root)[0], self.old)
         self.assertFalse((self.root / 'control-pending.json').exists())
 
-    def test_state_only_or_unbound_ledger_marker_keeps_intent(self):
+    def test_state_only_marker_checks_health_and_unbound_root_marker_keeps_intent(self):
         for wrong_checker in (False, True):
             (self.root / 'control-pending.json').unlink(missing_ok=True)
             control.save(self.root / 'control-release.json', self.old)
@@ -310,11 +313,16 @@ class ControlTests(unittest.TestCase):
             def observe(root, *, require_health=True):
                 self.assertTrue(require_health, 'untrusted block cannot waive health')
                 return dict(self.evidence)
-            with self.assertRaisesRegex(ValueError, 'versioned_checker_evidence|does_not_bind'):
-                control.execute(self.root, prepare=lambda *args: self.new, call=call, observe=observe,
-                                blocked=lambda root: state_marker_exists,
-                                read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}})
-            self.assertTrue((self.root / 'control-pending.json').exists())
+            kwargs = dict(prepare=lambda *args: self.new, call=call, observe=observe,
+                          blocked=lambda root: state_marker_exists,
+                          read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}})
+            if wrong_checker:
+                with self.assertRaisesRegex(ValueError, 'does_not_bind'):
+                    control.execute(self.root, **kwargs)
+            else:
+                self.assertEqual(control.execute(self.root, **kwargs).returncode, 1)
+                self.assertEqual(control.current_record(self.root)[0], self.old)
+            self.assertEqual((self.root / 'control-pending.json').exists(), wrong_checker)
             self.assertFalse((self.root / 'control-blocked.json').exists())
 
     def test_legacy_controller_does_not_receive_revalidation_command(self):
@@ -330,6 +338,26 @@ class ControlTests(unittest.TestCase):
             with patch.object(publisher.time, 'monotonic_ns', return_value=5000):
                 with self.assertRaisesRegex(publisher.Deferred, 'insufficient_application_rollback_window'):
                     publisher.require_drain_budget()
+
+    def test_forward_deadline_does_not_consume_rollback_time(self):
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': '5000'}):
+            with patch.object(publisher.time, 'monotonic_ns', return_value=5000):
+                with self.assertRaisesRegex(publisher.Deferred, 'application_forward_deadline_expired'):
+                    publisher.check_forward_deadline()
+
+    def test_expired_staging_releases_only_undrained_candidate(self):
+        operation = self.root / 'operation'
+        staged = operation / 'release'
+        staged.mkdir(parents=True)
+        receipt = operation / 'staged.json'
+        receipt.write_text('preserve audit')
+        meta = staged / '.publisher-cd-release.json'
+        meta.write_text(json.dumps({'commit': self.target}))
+        with self.assertRaisesRegex(ValueError, 'unexpected_deferred_staging_path'):
+            publisher.discard_undrained_release(operation, self.before)
+        publisher.discard_undrained_release(operation, self.target)
+        self.assertFalse(staged.exists())
+        self.assertEqual(receipt.read_text(), 'preserve audit')
 
     def test_pinned_controller_cannot_deploy_a_different_commit(self):
         (self.root / 'active.json').write_text(json.dumps({'commit': self.before}))

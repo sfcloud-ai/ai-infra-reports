@@ -18,9 +18,9 @@ ROOT = Path('/var/lib/ai-report-publisher-cd')
 CONFIG = Path('/etc/ai-report-publisher-cd.json')
 REPOSITORY = 'sfcloud-ai/ai-infra-reports'
 FILES = ('publisher_cd.py',)
-TICK_TIMEOUT_SECONDS = 7200
 PREPARATION_BUDGET_SECONDS = 1200
-ROLLBACK_WINDOW_SECONDS = 4500
+FORWARD_WINDOW_SECONDS = 5400
+ACTIVATION_WINDOW_SECONDS = 2700
 SHA = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
 NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
@@ -245,11 +245,13 @@ def application(root=ROOT, *, require_health=True):
 
 
 def invoke(directory, commit):
-    drain_by = time.monotonic_ns() + (TICK_TIMEOUT_SECONDS - ROLLBACK_WINDOW_SECONDS) * 10**9
+    forward_until = time.monotonic_ns() + FORWARD_WINDOW_SECONDS * 10**9
+    drain_by = forward_until - ACTIVATION_WINDOW_SECONDS * 10**9
     return subprocess.run(['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'tick'],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TICK_TIMEOUT_SECONDS, cwd='/',
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd='/',
                           env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit,
                                'REPORT_CD_DRAIN_BY_NS': str(drain_by),
+                               'REPORT_CD_FORWARD_UNTIL_NS': str(forward_until),
                                'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
 
@@ -269,8 +271,7 @@ def blocked_ledger(root):
     config = json.loads(CONFIG.read_text())
     if Path(config['control']) != root:
         raise ValueError('configured_control_directory_changed')
-    return any((directory / 'active-ledger-blocked.json').exists()
-               for directory in (root, Path(config['state'])))
+    return (root / 'active-ledger-blocked.json').exists()
 
 def ledger_marker(root):
     marker = root / 'active-ledger-blocked.json'
@@ -336,7 +337,8 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
         raise ValueError('application_outcome_requires_reconciliation')
     # A failed pre-deployment ledger check can make health red by design.
     # Reconcile only the unchanged original application binding, never deployment.
-    ledger_blocked = result.returncode != 0 and blocked is not None and blocked(root)
+    ledger_blocked = (result.returncode != 0 and blocked is not None and blocked(root)
+                      and (root / 'active-ledger-blocked.json').is_file())
     if ledger_blocked:
         block = ledger_marker(root)
         if block['commit'] != baseline['commit'] or block['checker_commit'] != commit:
@@ -354,12 +356,14 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
         verify_record(before, root)
         save(root / 'control-release.json', before)
         deferred = result.returncode == 0 and response.get('status') == 'deferred'
-        if not deferred and not ledger_blocked and commit != baseline['commit']:
+        confirmed_failure = (response.get('status') == 'rolled_back' and
+                             response.get('failed_candidate') == commit and
+                             response.get('commit') == baseline['commit'] and commit != baseline['commit'])
+        if confirmed_failure:
             save(failed_candidate, {'commit': commit})
         record['phase'] = ('active_ledger_blocked_original_retained' if ledger_blocked
                            else 'deferred_original_retained' if deferred
-                           else 'active_controller_failure' if commit == baseline['commit']
-                           else 'controller_rolled_back')
+                           else 'controller_rolled_back' if confirmed_failure else 'controller_invocation_failed')
     else:
         raise ValueError('control_outcome_requires_reconciliation')
     save(root / 'control-last-operation.json', record)
