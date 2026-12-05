@@ -15,6 +15,7 @@ import {digest,REPOSITORY} from './archive.mjs';
 import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
 import {DIRECT_EDITOR_CLOCK_VERSION,editorClockSettlement} from './editor-clock.mjs';
+export const DIRECT_EDITOR_CLOCK_RUNTIME_VERSION=1;
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION,hostedEditorClockPlan} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';

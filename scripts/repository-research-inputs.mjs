@@ -9,7 +9,11 @@ const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/;
 export const REPOSITORY_RESEARCH_INPUTS_VERSION=1;
 export const HOSTED_EDITOR_CLOCK_INPUT='ai_brief/resources/editor-clock-v1.json';
 export const HOSTED_EDITOR_CLOCK_SHA256='15ff3501455e49a2109daf5ff8b50f43a170431a5924be83eb6941977cc74a44';
-export const hostedEditorClockPlan=plan=>plan.files?.[HOSTED_EDITOR_CLOCK_INPUT]===HOSTED_EDITOR_CLOCK_SHA256;
+// Only pinned Brief revisions whose repository byte was independently checked
+// can opt in. A marker digest supplied in a claim does not prove Git provenance.
+export const HOSTED_EDITOR_CLOCK_BRIEF_SHA='9dd35c864edc42c2a77bb355a16f2d2ef89ba4ef';
+export const hostedEditorClockPlan=plan=>plan.prompt_commit_sha===HOSTED_EDITOR_CLOCK_BRIEF_SHA&&
+ plan.files?.[HOSTED_EDITOR_CLOCK_INPUT]===HOSTED_EDITOR_CLOCK_SHA256;
 export const REPOSITORY_INPUT_PATHS=Object.freeze([
  ...['audit','delivery','editor','research','sources'].map(name=>'ai_brief/resources/prompts/'+name+'.md'),
  'reports/index.json'

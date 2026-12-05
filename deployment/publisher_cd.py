@@ -1031,7 +1031,7 @@ def cancellation_settlement_runtime_required(database):
 DIRECT_RESEARCH_CAPABILITY = "const direct=await import('./scripts/research-archive.mjs');if(direct.DIRECT_RESEARCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT_EVENT_KEY_VERSION!==1)throw Error('report_event_keys_require_compatible_release');"
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
-DIRECT_EDITOR_CLOCK_CAPABILITY = "if(await import('./scripts/editor-clock.mjs').then(m=>m.DIRECT_EDITOR_CLOCK_VERSION,()=>null)!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_DISPATCH_CAPABILITY = "const dispatch=await import('./scripts/research-control.mjs');if(dispatch.DIRECT_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_REVISION_CAPABILITY = "const revision=await import('./scripts/research-archive.mjs');if(revision.DIRECT_REVISION_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 HOST_ARCHIVE_CAPABILITY = "const host=await import('./scripts/research-control.mjs');if(host.HOST_ARCHIVE_RECEIPT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"

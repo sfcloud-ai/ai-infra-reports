@@ -2597,13 +2597,17 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
 }
 test('opted-in Editor settles once using the exact host clock pair from the original request',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
- const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256}=await import('../scripts/repository-research-inputs.mjs');
+ const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');
  const s=setup();
  try{
   installResearchRecovery(s.db,'hosted editor clock test');
   const plan=JSON.parse(layeredPlan());
   plan.files[HOSTED_EDITOR_CLOCK_INPUT]=HOSTED_EDITOR_CLOCK_SHA256;
   const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const fabricated=Buffer.from(JSON.stringify(plan)).toString('base64');
+  assert.equal(direct(command('claim',{plan_base64:fabricated}),now).code,'plan_repository_inputs');
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM research_control_runs').get().n,0);
+  plan.prompt_commit_sha=HOSTED_EDITOR_CLOCK_BRIEF_SHA;
   const base64=Buffer.from(JSON.stringify(plan)).toString('base64');
   assert.equal(execute(s,command('claim',{plan_base64:base64})).code,'direct_editor_clock_plan_required');
   const claimed=direct(command('claim',{plan_base64:base64}),now);
