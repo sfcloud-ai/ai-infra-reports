@@ -407,6 +407,16 @@ class ControlTests(unittest.TestCase):
                     self.assertEqual(publisher.container(config, self.root, ['test'], probe=probe), 'passed')
             self.assertEqual(publisher.probe_container_marker(probe).exists(), failed)
 
+    def test_confirmed_probe_remains_valid_if_the_intent_cannot_be_removed(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        probe = self.root / 'probe-rollback'
+        with patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(publisher, 'run', return_value='passed'), \
+                patch.object(type(probe), 'unlink', side_effect=OSError('file-system error')):
+            self.assertEqual(publisher.container(config, self.root, ['test'], probe=probe), 'passed')
+        with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+            publisher.require_closed_probes(self.root)
+
     @unittest.skipUnless(os.name == 'posix', 'The CD forward worker uses fork on Linux')
     def test_forward_worker_bounds_whole_read_and_reaps_it(self):
         import time

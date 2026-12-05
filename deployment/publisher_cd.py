@@ -739,8 +739,10 @@ def container(config, work, arguments, network="none", uid=None, extra=(), reado
                 try:
                     marker.unlink()
                 except OSError:
-                    cleanup_confirmed = False
-            if not cleanup_confirmed and (succeeded or not isinstance(failure, Deferred)):
+                    # A known exit is sufficient to finish the fingerprint check.
+                    # The retained intent prevents another CD tick from proceeding.
+                    pass
+            elif not isinstance(failure, Deferred):
                 raise Deferred("isolated_probe_cleanup_unconfirmed")
 
 
@@ -1065,21 +1067,31 @@ def probe_container_marker(probe):
     return probe.parent / ("container-intent-" + probe.name + ".json")
 
 
+def require_closed_probes(directory, prefix=""):
+    patterns = ("container-intent-probe-*.json", "cleanup-unconfirmed-probe-*.json", "probe-*/cleanup-unconfirmed.json")
+    if any(next(directory.glob(prefix + pattern), None) is not None for pattern in patterns):
+        raise Deferred("isolated_probe_cleanup_requires_reconciliation")
+
+
 def compatibility(config, release, operation, expected, *, forward=False):
     """仅打开隔离的账本副本，不提供生产凭据或网络。"""
     probe = operation / ("probe-" + uuid.uuid4().hex)
+    cleanup = operation / ("cleanup-unconfirmed-" + probe.name + ".json")
+    try:
+        save(cleanup, {"probe": probe.name})
+    except OSError as error:
+        raise Deferred("isolated_probe_intent_unavailable") from error
     probe.mkdir(mode=0o700)
     try:
         return check_compatibility(config, release, probe, expected, forward=forward)
     finally:
         if not probe_container_marker(probe).exists():
-            had_failure = sys.exc_info()[0] is not None
             try:
                 shutil.rmtree(probe)
+                cleanup.unlink()
             except OSError:
-                save(operation / ("cleanup-unconfirmed-" + probe.name + ".json"), {"probe": probe.name})
-                if not had_failure:
-                    raise Deferred("isolated_probe_cleanup_unconfirmed") from None
+                # Keep the original receipt. Cleanup must not prevent recovery.
+                pass
 
 
 def copy_probe_database(source_path, database, expected, forward):
@@ -1296,9 +1308,7 @@ def _tick(config):
     pending = control / "pending.json"
     if pending.exists():
         raise ValueError("cd_operation_requires_read_only_reconciliation")
-    if (next(control.glob("*-*/container-intent-probe-*.json"), None) is not None
-            or next(control.glob("*-*/cleanup-unconfirmed-probe-*.json"), None) is not None):
-        raise Deferred("isolated_probe_cleanup_requires_reconciliation")
+    require_closed_probes(control, prefix="*-*/")
     current = active["commit"]
     if not health(config, current):
         raise Deferred("current_service_not_healthy")
@@ -1325,6 +1335,7 @@ def _tick(config):
             container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", HOST_ARCHIVE_CAPABILITY],
                       uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
             compatibility(config, rollback, preflight, expected=None)
+            require_closed_probes(preflight)
         except CommandFailure as error:
             if b'Error: host_archive_requires_compatible_release' in error.output.splitlines():
                 raise Deferred("host_archive_requires_manual_cutover") from None
@@ -1379,8 +1390,10 @@ def _tick(config):
     save(pending, record)
     check_forward_deadline()
     compatibility(config, operation / "release", operation, expected, forward=True)
+    require_closed_probes(operation)
     check_forward_deadline()
     compatibility(config, Path(old["WorkingDirectory"]), operation, expected, forward=True)
+    require_closed_probes(operation)
     check_forward_deadline()
     if recheck_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
         raise Deferred("drained_deployment_inputs_changed")

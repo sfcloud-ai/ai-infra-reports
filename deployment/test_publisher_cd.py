@@ -609,7 +609,8 @@ class LedgerTests(unittest.TestCase):
         def check(config, release, probe, expected, **kwargs):
             (probe / 'handoff.sqlite').write_bytes(b'isolated copy')
 
-        with patch.object(cd, 'check_compatibility', side_effect=check):
+        with patch.object(cd, 'check_compatibility', side_effect=check), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))):
             for forward in (True, False):
                 with self.subTest(forward=forward):
                     cd.compatibility({}, self.root, operation, 'fingerprint', forward=forward)
@@ -620,10 +621,21 @@ class LedgerTests(unittest.TestCase):
             cd.probe_container_marker(probe).write_text('{}')
             raise cd.ForwardDeadline('application_forward_deadline_expired')
 
-        with patch.object(cd, 'check_compatibility', side_effect=deferred):
+        with patch.object(cd, 'check_compatibility', side_effect=deferred), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))):
             with self.assertRaises(cd.ForwardDeadline):
                 cd.compatibility({}, self.root, operation, 'fingerprint', forward=True)
         self.assertEqual(len(list(operation.glob('probe-*/handoff.sqlite'))), 1)
+
+    def test_legacy_unknown_probe_is_checked_before_selecting_candidate(self):
+        probe = self.root / 'previous-operation' / 'probe-example'
+        probe.mkdir(parents=True)
+        (probe / 'cleanup-unconfirmed.json').write_text('{}')
+        (self.root / 'active.json').write_text(json.dumps({'commit': 'a' * 40}))
+        with patch.object(cd, 'select_candidate') as select:
+            with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+                cd._tick({'control': str(self.root)})
+        select.assert_not_called()
 
     def test_scheduled_schema_is_snapshotted_and_unsettled_work_blocks_cutover(self):
         with connection(self.database) as database:
@@ -865,6 +877,29 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse((self.root / "pending.json").exists())
         self.assertEqual(json.loads((self.root / "blocked.json").read_text())["commit"], self.target)
         self.assertEqual(command.call_args_list[-1].args[0], ["/bin/systemctl", "start", cd.SERVICE])
+
+    def test_rollback_restarts_original_even_if_isolated_copy_cannot_be_removed(self):
+        before = cd.snapshot(self.database)
+        original = str(Path(self.config['base']) / 'releases' / self.before)
+        statuses = [{'ActiveState': 'failed', 'MainPID': '0'},
+                    {'ActiveState': 'active', 'MainPID': '456', 'WorkingDirectory': original}]
+
+        def proved(config, release, probe, expected, **kwargs):
+            self.assertEqual(expected, before)
+            (probe / 'handoff.sqlite').write_bytes(b'isolated copy')
+
+        with patch.object(cd, 'properties', side_effect=statuses), patch.object(cd, 'run') as command, \
+                patch.object(cd, 'check_compatibility', side_effect=proved), patch.object(cd, 'health', return_value=True), \
+                patch.object(cd.shutil, 'rmtree', side_effect=OSError('injected cleanup I/O error')), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(cd, 'atomic', side_effect=lambda p, d, **kw: p.write_bytes(d)):
+            result = cd.recover_known_attempt(self.config)
+        self.assertEqual(result['status'], 'rolled_back')
+        self.assertEqual(cd.snapshot(self.database), before)
+        self.assertFalse((self.root / 'pending.json').exists())
+        self.assertIn(['/bin/systemctl', 'start', cd.SERVICE], [call.args[0] for call in command.call_args_list])
+        with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+            cd.require_closed_probes(self.operation)
 
     def test_changed_config_or_foreign_unit_is_never_overwritten(self):
         self.unit.write_bytes(b"foreign")
