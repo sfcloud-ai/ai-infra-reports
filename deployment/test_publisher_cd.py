@@ -602,7 +602,7 @@ class LedgerTests(unittest.TestCase):
                 cd.compatibility(config, self.root, operation, before)
         self.assertEqual(cd.snapshot(self.database), before)
 
-    def test_forward_probes_remove_copies_but_keep_unconfirmed_cleanup(self):
+    def test_probes_remove_copies_but_keep_unconfirmed_cleanup(self):
         operation = self.root / 'operation'
         operation.mkdir()
 
@@ -610,12 +610,14 @@ class LedgerTests(unittest.TestCase):
             (probe / 'handoff.sqlite').write_bytes(b'isolated copy')
 
         with patch.object(cd, 'check_compatibility', side_effect=check):
-            cd.compatibility({}, self.root, operation, 'fingerprint', forward=True)
+            for forward in (True, False):
+                with self.subTest(forward=forward):
+                    cd.compatibility({}, self.root, operation, 'fingerprint', forward=forward)
         self.assertEqual(list(operation.iterdir()), [])
 
         def deferred(config, release, probe, expected, **kwargs):
             check(config, release, probe, expected, **kwargs)
-            (probe / 'cleanup-unconfirmed.json').write_text('{}')
+            cd.probe_container_marker(probe).write_text('{}')
             raise cd.ForwardDeadline('application_forward_deadline_expired')
 
         with patch.object(cd, 'check_compatibility', side_effect=deferred):

@@ -4,6 +4,7 @@ import base64
 from contextlib import closing, contextmanager, ExitStack
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import multiprocessing
@@ -18,7 +19,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -702,6 +702,12 @@ def container(config, work, arguments, network="none", uid=None, extra=(), reado
         "PATH=/node/bin:/git/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp",
         "REPORT_GIT_BIN=/git/bin/git", "GIT_EXEC_PATH=/git/libexec/git-core", "NODE_ENV=test"] + arguments
     timeout = forward_timeout(900, reserve=30) if forward else 900
+    if probe is not None:
+        marker = probe_container_marker(probe)
+        try:
+            save(marker, {"container": name, "probe": probe.name})
+        except OSError as error:
+            raise Deferred("isolated_probe_intent_unavailable") from error
     succeeded = False
     try:
         result = run(command, timeout=timeout)
@@ -710,19 +716,31 @@ def container(config, work, arguments, network="none", uid=None, extra=(), reado
     except subprocess.TimeoutExpired:
         if forward and timeout < 900:
             raise ForwardDeadline("application_forward_deadline_expired") from None
+        if probe is not None:
+            raise Deferred("isolated_probe_timed_out") from None
+        raise
+    except CommandFailure as error:
+        if probe is not None and error.code == 125:
+            raise Deferred("isolated_probe_transport_unavailable") from error
         raise
     finally:
-        try:
-            cleanup = subprocess.run(["/usr/bin/docker", "rm", "-f", name], capture_output=True, timeout=30, check=False)
-            cleanup_confirmed = (cleanup.returncode == 0 or succeeded
-                                 or cleanup.stderr.strip() == ("Error response from daemon: No such container: " + name).encode())
-        except subprocess.TimeoutExpired:
-            if not forward:
-                raise
-            cleanup_confirmed = False
-        if forward and not cleanup_confirmed:
-            save(probe / "cleanup-unconfirmed.json", {"container": name})
-            if succeeded:
+        failure = sys.exc_info()[1]
+        cleanup_confirmed = succeeded and probe is not None
+        if not cleanup_confirmed:
+            try:
+                cleanup = subprocess.run(["/usr/bin/docker", "rm", "-f", name], capture_output=True, timeout=30, check=False)
+                cleanup_confirmed = (cleanup.returncode == 0
+                                     or cleanup.stderr.strip() == ("Error response from daemon: No such container: " + name).encode())
+            except (OSError, subprocess.TimeoutExpired):
+                if probe is None:
+                    raise
+        if probe is not None:
+            if cleanup_confirmed:
+                try:
+                    marker.unlink()
+                except OSError:
+                    cleanup_confirmed = False
+            if not cleanup_confirmed and (succeeded or not isinstance(failure, Deferred)):
                 raise Deferred("isolated_probe_cleanup_unconfirmed")
 
 
@@ -1043,6 +1061,10 @@ def cancellation_settlement_runtime_required(database):
 HOST_ARCHIVE_CAPABILITY = "const host=await import('./scripts/research-control.mjs');if(host.HOST_ARCHIVE_RECEIPT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
 
 
+def probe_container_marker(probe):
+    return probe.parent / ("container-intent-" + probe.name + ".json")
+
+
 def compatibility(config, release, operation, expected, *, forward=False):
     """仅打开隔离的账本副本，不提供生产凭据或网络。"""
     probe = operation / ("probe-" + uuid.uuid4().hex)
@@ -1050,7 +1072,7 @@ def compatibility(config, release, operation, expected, *, forward=False):
     try:
         return check_compatibility(config, release, probe, expected, forward=forward)
     finally:
-        if forward and not (probe / "cleanup-unconfirmed.json").exists():
+        if not probe_container_marker(probe).exists():
             had_failure = sys.exc_info()[0] is not None
             try:
                 shutil.rmtree(probe)
@@ -1060,14 +1082,13 @@ def compatibility(config, release, operation, expected, *, forward=False):
                     raise Deferred("isolated_probe_cleanup_unconfirmed") from None
 
 
-def check_compatibility(config, release, probe, expected, *, forward=False):
-    database = probe / "handoff.sqlite"
-    with ledger_connection(Path(config["state"]) / "handoff.sqlite", forward=forward) as source:
+def copy_probe_database(source_path, database, expected, forward):
+    with ledger_connection(source_path, forward=forward) as source:
         source.execute("BEGIN")
         if expected is None:
             pages = source.execute("PRAGMA page_count").fetchone()[0]
             size = pages * source.execute("PRAGMA page_size").fetchone()[0]
-            if shutil.disk_usage(probe).free < size + 2 * 1024 ** 3:
+            if shutil.disk_usage(database.parent).free < size + 2 * 1024 ** 3:
                 raise Deferred("insufficient_release_capacity")
         with ledger_connection(database, readonly=False, forward=forward) as target:
             if forward:
@@ -1077,12 +1098,37 @@ def check_compatibility(config, release, probe, expected, *, forward=False):
             # 副本先关闭 WAL；避免只读指纹检查留下 root 拥有的 WAL/SHM。
             if target.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
                 raise ValueError("isolated_copy_journal_not_reset")
+
+
+def check_compatibility(config, release, probe, expected, *, forward=False):
+    database = probe / "handoff.sqlite"
+    source = Path(config["state"]) / "handoff.sqlite"
+    if forward:
+        forward_call(copy_probe_database, source, database, expected, True)
+    else:
+        copy_probe_database(source, database, expected, False)
     copied_fingerprint = forward_call(snapshot, database) if forward else snapshot(database)
     if expected is None:
         expected = copied_fingerprint
     elif copied_fingerprint != expected:
         raise ValueError("state_changed_during_backup")
-    with ledger_connection(database, forward=forward) as isolated:
+    copied = json.loads(Path(config["publisher_config"]).read_text())
+    copied["state_dir"] = "/probe"
+    (probe / "publisher.json").write_text(json.dumps(copied))
+    for path in (probe, database, probe / "publisher.json"):
+        os.chown(path, config["uid"], config["gid"])
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    script = forward_call(runtime_probe_script, database) if forward else runtime_probe_script(database)
+    container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
+              extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release),
+              forward=forward, probe=probe)
+    checked = forward_call(snapshot, database) if forward else snapshot(database)
+    if checked != expected:
+        raise ValueError("automatic_state_migration_not_supported")
+
+
+def runtime_probe_script(database):
+    with ledger_connection(database) as isolated:
         needs_report_parts = isolated.execute("SELECT 1 FROM sqlite_master WHERE name='research_control_report_parts'").fetchone() is not None
         needs_archive_recovery = archive_recovery_runtime_required(isolated)
         needs_host_archive = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone()
@@ -1097,12 +1143,6 @@ def check_compatibility(config, release, probe, expected, *, forward=False):
         needs_revision = revision_runtime_required(isolated)
         needs_repository_inputs = repository_inputs_runtime_required(isolated)
         needs_layered_budget = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_recovery_installation'").fetchone() is not None
-    copied = json.loads(Path(config["publisher_config"]).read_text())
-    copied["state_dir"] = "/probe"
-    (probe / "publisher.json").write_text(json.dumps(copied))
-    for path in (probe, database, probe / "publisher.json"):
-        os.chown(path, config["uid"], config["gid"])
-        path.chmod(0o700 if path.is_dir() else 0o600)
     script = "import{readFileSync}from'node:fs';import{HandoffState,handoffScope}from'./scripts/handoff-state.mjs';import{NoticeOutbox,notificationScope}from'./scripts/notice-outbox.mjs';import * as runtime from'./scripts/run-handoff.mjs';"
     if needs_report_parts:
         script += "const parts=await import('./scripts/report-bundle-parts.mjs');if(parts.REPORT_PART_VERSION!==1)throw Error('report_parts_require_compatible_release');"
@@ -1112,7 +1152,7 @@ def check_compatibility(config, release, probe, expected, *, forward=False):
         script += HOST_ARCHIVE_CAPABILITY
         # A prior compatible controller already validates the candidate's full
         # Node provenance; explicitly reject rollback to a v1-only reader.
-        with ledger_connection(database, forward=forward) as isolated:
+        with ledger_connection(database) as isolated:
             if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,85,1)=':'").fetchone():
                 script += "if(host.HOST_ARCHIVE_UNKNOWN_POST_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
             if isolated.execute("SELECT 1 FROM research_archives WHERE file_id='t4-sha256:'||hash AND substr(source_ts,49,9)='complete:'").fetchone():
@@ -1142,12 +1182,7 @@ def check_compatibility(config, release, probe, expected, *, forward=False):
     if needs_layered_budget:
         script += "const budget=await import('./scripts/research-control.mjs');if(budget.LAYERED_RESEARCH_BUDGET_VERSION!==1)throw Error('layered_budget_requires_compatible_release');"
     script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));}finally{s.close();}"
-    container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
-              extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release),
-              forward=forward, probe=probe)
-    checked = forward_call(snapshot, database) if forward else snapshot(database)
-    if checked != expected:
-        raise ValueError("automatic_state_migration_not_supported")
+    return script
 
 
 def host_guard_present(path):
@@ -1198,8 +1233,6 @@ def forward_result(channel, function, arguments):
             channel.send(("ok", function(*arguments)))
         except Deferred as error:
             channel.send(("deferred", str(error)))
-        except (TimeoutError, urllib.error.URLError):
-            channel.send(("unavailable", "deployment_source_recheck_unavailable"))
         except ValueError as error:
             channel.send(("invalid", str(error)))
         except Exception as error:
@@ -1231,16 +1264,20 @@ def forward_call(function, *arguments):
             worker.close()
     if status == "ok":
         return result
-    if status in ("deferred", "unavailable"):
+    if status == "deferred":
         raise Deferred(result)
     raise ValueError(result)
 
 
-def recheck_candidate(current):
+def verified_candidate_read(current):
     try:
-        return forward_call(select_candidate, current)
-    except (TimeoutError, urllib.error.URLError) as error:
+        return select_candidate(current)
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
         raise Deferred("deployment_source_recheck_unavailable") from error
+
+
+def recheck_candidate(current):
+    return forward_call(verified_candidate_read, current)
 
 
 def discard_undrained_release(operation, commit):
@@ -1259,7 +1296,7 @@ def _tick(config):
     pending = control / "pending.json"
     if pending.exists():
         raise ValueError("cd_operation_requires_read_only_reconciliation")
-    if (next(control.glob("*-*/probe-*/cleanup-unconfirmed.json"), None) is not None
+    if (next(control.glob("*-*/container-intent-probe-*.json"), None) is not None
             or next(control.glob("*-*/cleanup-unconfirmed-probe-*.json"), None) is not None):
         raise Deferred("isolated_probe_cleanup_requires_reconciliation")
     current = active["commit"]
@@ -1282,16 +1319,19 @@ def _tick(config):
         # The initially deployed reader may predate the retained receipts.
         # Check its rollback capability while the original service is running.
         rollback = Path(config["base"]) / "releases" / current
-        with tempfile.TemporaryDirectory(prefix="rollback-", dir=control) as preflight:
-            try:
-                # Read this immutable release's export before copying the live database.
-                container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", HOST_ARCHIVE_CAPABILITY],
-                          uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
-                compatibility(config, rollback, Path(preflight), expected=None)
-            except CommandFailure as error:
-                if b'Error: host_archive_requires_compatible_release' in error.output.splitlines():
-                    raise Deferred("host_archive_requires_manual_cutover") from None
-                raise
+        preflight = Path(tempfile.mkdtemp(prefix="rollback-", dir=control))
+        try:
+            # Read this immutable release's export before copying the live database.
+            container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", HOST_ARCHIVE_CAPABILITY],
+                      uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
+            compatibility(config, rollback, preflight, expected=None)
+        except CommandFailure as error:
+            if b'Error: host_archive_requires_compatible_release' in error.output.splitlines():
+                raise Deferred("host_archive_requires_manual_cutover") from None
+            raise
+        finally:
+            if not any(preflight.iterdir()):
+                preflight.rmdir()
     require_drain_budget()
     operation = control / (candidate["commit"] + "-" + uuid.uuid4().hex)
     operation.mkdir(mode=0o700)

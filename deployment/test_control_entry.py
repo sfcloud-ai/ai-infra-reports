@@ -3,6 +3,7 @@
 import hashlib
 import datetime
 import json
+import http.client
 import os
 from pathlib import Path
 import tempfile
@@ -362,10 +363,11 @@ class ControlTests(unittest.TestCase):
         timed_out = publisher.subprocess.TimeoutExpired('fixture', 70)
         with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
                 patch.object(publisher.time, 'monotonic_ns', return_value=0), \
+                patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
                 patch.object(publisher, 'run', side_effect=timed_out) as command, \
                 patch.object(publisher.subprocess, 'run', return_value=publisher.subprocess.CompletedProcess([], 0)) as cleanup:
             with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
-                publisher.container(config, self.root, ['test'], forward=True, probe=self.root)
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
         self.assertEqual(command.call_args.kwargs['timeout'], 70)
         self.assertEqual(cleanup.call_args.kwargs['timeout'], 30)
 
@@ -377,9 +379,33 @@ class ControlTests(unittest.TestCase):
                 patch.object(publisher, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker run', 70)), \
                 patch.object(publisher.subprocess, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker rm', 30)):
             with self.assertRaises(publisher.ForwardDeadline):
-                publisher.container(config, self.root, ['test'], forward=True, probe=self.root)
-        marker = json.loads((self.root / 'cleanup-unconfirmed.json').read_text())
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
+        marker = json.loads((self.root / 'container-intent-probe-fixture.json').read_text())
         self.assertRegex(marker['container'], r'^report-cd-[a-f0-9]{32}$')
+
+    def test_probe_requires_durable_container_intent_before_spawn(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        with patch.object(publisher, 'save', side_effect=OSError('no space')), \
+                patch.object(publisher, 'run') as command:
+            with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_intent_unavailable'):
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
+        command.assert_not_called()
+
+    def test_docker_transport_defers_but_confirmed_run_needs_no_cleanup_receipt(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        for failed in (True, False):
+            probe = self.root / ('probe-failed' if failed else 'probe-exited')
+            with self.subTest(failed=failed), \
+                    patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                    patch.object(publisher, 'run', return_value='passed',
+                                 side_effect=publisher.CommandFailure(125, b'Unavailable') if failed else None), \
+                    patch.object(publisher.subprocess, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker rm', 30)):
+                if failed:
+                    with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_transport_unavailable'):
+                        publisher.container(config, self.root, ['test'], probe=probe)
+                else:
+                    self.assertEqual(publisher.container(config, self.root, ['test'], probe=probe), 'passed')
+            self.assertEqual(publisher.probe_container_marker(probe).exists(), failed)
 
     @unittest.skipUnless(os.name == 'posix', 'The CD forward worker uses fork on Linux')
     def test_forward_worker_bounds_whole_read_and_reaps_it(self):
@@ -392,9 +418,11 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(publisher.multiprocessing.active_children())
 
     def test_candidate_recheck_timeout_defers_until_next_tick(self):
-        with patch.object(publisher, 'select_candidate', side_effect=TimeoutError('GitHub read timeout')):
-            with self.assertRaisesRegex(publisher.Deferred, 'deployment_source_recheck_unavailable'):
-                publisher.recheck_candidate(self.before)
+        for failure in (TimeoutError('GitHub read timeout'), http.client.IncompleteRead(b'{', 1),
+                        json.JSONDecodeError('GitHub partial response', '{', 1)):
+            with self.subTest(failure=type(failure).__name__), patch.object(publisher, 'select_candidate', side_effect=failure):
+                with self.assertRaisesRegex(publisher.Deferred, 'deployment_source_recheck_unavailable'):
+                    publisher.recheck_candidate(self.before)
 
     def test_expired_staging_releases_only_undrained_candidate(self):
         operation = self.root / 'operation'
