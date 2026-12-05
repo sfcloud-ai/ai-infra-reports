@@ -1097,6 +1097,14 @@ def host_guard_present(path):
         return source.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone() is not None
 
 
+def require_drain_budget():
+    # A legacy direct invocation has no enclosing launcher deadline.
+    drain_by = os.environ.get("REPORT_CD_DRAIN_BY_NS")
+    if drain_by is not None and (not re.fullmatch(r"[0-9]{1,20}", drain_by)
+                                 or time.monotonic_ns() >= int(drain_by)):
+        raise Deferred("insufficient_application_rollback_window")
+
+
 def _tick(config):
     control = Path(config["control"])
     active = json.loads((control / "active.json").read_text())
@@ -1158,6 +1166,7 @@ def _tick(config):
     before = unit.read_bytes()
     atomic(operation / "before.service", before)
     target = unit_for(before.decode(), release, Path(config["node"]), Path(config["publisher_config"]))
+    require_drain_budget()
     record = {"phase": "drain_intent", "before": current, "target": commit, "operation": str(operation),
               "pid": old["MainPID"], "config_sha256": proof["config_sha256"], "before_unit_sha256": proof["unit_sha256"],
               "target_unit_sha256": hashlib.sha256(target.encode()).hexdigest()}

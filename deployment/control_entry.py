@@ -18,8 +18,9 @@ ROOT = Path('/var/lib/ai-report-publisher-cd')
 CONFIG = Path('/etc/ai-report-publisher-cd.json')
 REPOSITORY = 'sfcloud-ai/ai-infra-reports'
 FILES = ('publisher_cd.py',)
-TICK_TIMEOUT_SECONDS = 2400
+TICK_TIMEOUT_SECONDS = 7200
 PREPARATION_BUDGET_SECONDS = 1200
+ROLLBACK_WINDOW_SECONDS = 4500
 SHA = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
 NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
@@ -244,13 +245,18 @@ def application(root=ROOT, *, require_health=True):
 
 
 def invoke(directory, commit):
+    drain_by = time.monotonic_ns() + (TICK_TIMEOUT_SECONDS - ROLLBACK_WINDOW_SECONDS) * 10**9
     return subprocess.run(['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'tick'],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TICK_TIMEOUT_SECONDS, cwd='/',
                           env={'PATH': '/usr/bin:/bin', 'HOME': '/root', 'REPORT_CD_EXPECTED_SHA': commit,
+                               'REPORT_CD_DRAIN_BY_NS': str(drain_by),
                                'REPORT_CD_LEDGER_REVALIDATION_VERSION': '1'})
 
 
 def revalidate(directory):
+    capability = directory / 'ledger-revalidation.json'
+    if not capability.is_file() or capability.read_bytes() != b'{"version":1}\n':
+        raise ValueError('ledger_revalidation_requires_capable_controller')
     return subprocess.run(
         ['/usr/bin/python3', '-s', '-E', '-B', str(directory / 'publisher_cd.py'), 'revalidate-blocked-ledger'],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd='/',
@@ -266,6 +272,19 @@ def blocked_ledger(root):
     return any((directory / 'active-ledger-blocked.json').exists()
                for directory in (root, Path(config['state'])))
 
+def ledger_marker(root):
+    marker = root / 'active-ledger-blocked.json'
+    if not marker.is_file():
+        raise ValueError('ledger_repair_requires_versioned_checker_evidence')
+    admin(marker)
+    block = json.loads(marker.read_text())
+    if (not isinstance(block, dict) or set(block) != {'commit', 'checker_commit', 'ledger_revalidation_version'}
+            or type(block['ledger_revalidation_version']) is not int or block['ledger_revalidation_version'] != 1
+            or any(not isinstance(block[key], str) or not SHA.fullmatch(block[key])
+                   for key in ('commit', 'checker_commit'))):
+        raise ValueError('ledger_repair_requires_versioned_checker_evidence')
+    return block
+
 
 def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api,
             *, blocked=None, repair=revalidate, preparation_deadline=None, clock=time.monotonic):
@@ -274,14 +293,9 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     if pending.exists() or (root / 'pending.json').exists():
         raise ValueError('control_or_application_outcome_requires_reconciliation')
     if blocked is not None and blocked(root):
-        marker = root / 'active-ledger-blocked.json'
-        if not marker.is_file():
-            raise ValueError('ledger_repair_requires_versioned_checker_evidence')
-        admin(marker)
-        block = json.loads(marker.read_text())
-        if (not isinstance(block, dict) or block.get('ledger_revalidation_version') != 1 or
-                not isinstance(block.get('checker_commit'), str) or not SHA.fullmatch(block['checker_commit'])):
-            raise ValueError('ledger_repair_requires_versioned_checker_evidence')
+        block = ledger_marker(root)
+        if block['commit'] != observe(root, require_health=False)['commit']:
+            raise ValueError('ledger_repair_application_binding_changed')
         last = root / 'control-last-operation.json'
         if last.exists():
             admin(last)
@@ -323,6 +337,10 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
     # A failed pre-deployment ledger check can make health red by design.
     # Reconcile only the unchanged original application binding, never deployment.
     ledger_blocked = result.returncode != 0 and blocked is not None and blocked(root)
+    if ledger_blocked:
+        block = ledger_marker(root)
+        if block['commit'] != baseline['commit'] or block['checker_commit'] != commit:
+            raise ValueError('ledger_block_does_not_bind_failed_invocation')
     observed = observe(root, require_health=False) if ledger_blocked else observe(root)
     response = json.loads(result.stdout) if result.returncode == 0 else {}
     if (result.returncode == 0 and response.get('status') in ('updated', 'current')
@@ -336,10 +354,12 @@ def execute(root=ROOT, prepare=stage, call=invoke, observe=application, read=api
         verify_record(before, root)
         save(root / 'control-release.json', before)
         deferred = result.returncode == 0 and response.get('status') == 'deferred'
-        if not deferred and not ledger_blocked:
+        if not deferred and not ledger_blocked and commit != baseline['commit']:
             save(failed_candidate, {'commit': commit})
         record['phase'] = ('active_ledger_blocked_original_retained' if ledger_blocked
-                           else 'deferred_original_retained' if deferred else 'controller_rolled_back')
+                           else 'deferred_original_retained' if deferred
+                           else 'active_controller_failure' if commit == baseline['commit']
+                           else 'controller_rolled_back')
     else:
         raise ValueError('control_outcome_requires_reconciliation')
     save(root / 'control-last-operation.json', record)
