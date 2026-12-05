@@ -13,6 +13,19 @@ import {originalResearchArchiveUpload,settleResearchArchiveUpload} from './resea
 import {assertResearchOutputFiles} from './repository-research-inputs.mjs';
 
 const HASH=/^[a-f0-9]{64}$/, UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const DIRECT=Symbol('authenticated direct archive');
+const DIRECT_TABLE='research_direct_archive_runs';
+export const DIRECT_RESEARCH_VERSION=1;
+export const DIRECT_REVISION_VERSION=1;
+export function validPublisherSource(db,row,detail){
+ if(TS.test(row.source_ts))return detail.intake_transport!=='t4_direct_publication_v1';
+ if(detail.intake_transport!=='t4_direct_publication_v1')return false;
+ const original=row.id.replace(/-r[1-9]\d*$/,'-r1');
+ if(detail.revision_command_id!==undefined)return original!==row.id&&UUID.test(detail.revision_command_id)&&
+   row.source_ts==='t4-direct-revise:'+detail.revision_command_id&&directResearchArchiveRun(db,original);
+ return original===row.id&&UUID.test(detail.permit_id??'')&&
+   row.source_ts==='t4-direct-submit:'+detail.permit_id&&directResearchArchiveRun(db,row.id);
+}
 const TS=/^\d{10}\.\d{6}$/;
 export const ARCHIVE_LIMIT=16*1024*1024, ARCHIVE_CHUNK=2048;
 // Slack can split longer text into separate messages, breaking the authenticated
@@ -98,10 +111,61 @@ export function queueResearchArchive(db,event){
  if(db.prepare('SELECT count(*) n FROM research_archive_events').get().n>=100000)return {source_ts:event.source_ts,stage:'research_command',code:'research_command_capacity',outcome:'not_started',retryable:false};
  db.prepare('INSERT INTO research_archive_events(source_ts,kind,request_id,hash,file_id,query) VALUES(?,?,?,?,?,?)').run(...Object.values(value));
 }
-export function storeResearchArchive(db,event,bytes,{hostCompletionFile=null}={}){
+export function directResearchArchiveRun(db,id){
+ return !!(db.prepare('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?').get(DIRECT_TABLE)&&
+   db.prepare('SELECT 1 FROM research_direct_archive_runs WHERE request_id=?').get(id));
+}
+function directArchiveLease(db,auth,now){
+ if(!keys(auth,'request_id,owner_id,epoch')||!Number.isSafeInteger(now)||now<1||
+    typeof auth.request_id!=='string'||!UUID.test(auth.owner_id??'')||!Number.isSafeInteger(auth.epoch)||auth.epoch<1)
+  rejectArchive('direct_archive_lease');
+ const run=db.prepare('SELECT owner_id,epoch,lease_until,plan FROM research_control_runs WHERE request_id=?').get(auth.request_id);
+ if(!run||run.owner_id!==auth.owner_id||run.epoch!==auth.epoch||run.lease_until<=now||
+    !isRepositoryResearchPlan(JSON.parse(Buffer.from(run.plan))))
+  rejectArchive('direct_archive_lease');
+}
+function archiveTransaction(db,fn){
+ db.exec('BEGIN IMMEDIATE');
+ try{const result=fn();db.exec('COMMIT');return result;}
+ catch(error){db.exec('ROLLBACK');throw error;}
+}
+// An authenticated host adapter must call this only for a new edition. Never
+// switch an edition that has already reserved the legacy upload path.
+export function selectDirectResearchArchive(db,config,auth,now=Date.now()){
+ if(!assertResearchArchive(db,config))rejectArchive('direct_archive_disabled');
+ return archiveTransaction(db,()=>selectDirectResearchArchiveInTransaction(db,auth,now));
+}
+// Internal hook for the same SQLite transaction as a direct initial claim.
+export function selectDirectResearchArchiveInTransaction(db,auth,now){
+ directArchiveLease(db,auth,now);
+ if(directResearchArchiveRun(db,auth.request_id))return {status:'selected'};
+ if(db.prepare('SELECT 1 FROM research_archives WHERE request_id=? LIMIT 1').get(auth.request_id)||
+    db.prepare("SELECT 1 FROM research_control_ops WHERE request_id=? AND kind='native' AND operation_key GLOB 'archive:*' LIMIT 1").get(auth.request_id)||
+    db.prepare("SELECT 1 FROM research_archive_events WHERE request_id=? AND kind='save' LIMIT 1").get(auth.request_id))
+  rejectArchive('direct_archive_legacy_in_use');
+ db.exec('CREATE TABLE IF NOT EXISTS research_direct_archive_runs(request_id TEXT PRIMARY KEY NOT NULL)');
+ db.prepare('INSERT INTO research_direct_archive_runs VALUES(?)').run(auth.request_id);
+ return {status:'selected'};
+}
+// Called only inside the authenticated T4 adapter, after reading a bounded body.
+// Return a durable receipt only after the original evidence ledger commits.
+export function receiveDirectResearchArchive(db,config,auth,sha256,bytes,now=Date.now()){
+ if(!assertResearchArchive(db,config))rejectArchive('direct_archive_disabled');
+ const {value,hash}=decodeResearchArchive(bytes);
+ if(value.request_id!==auth?.request_id||hash!==sha256)rejectArchive('archive_envelope_mismatch');
+ return archiveTransaction(db,()=>{
+  directArchiveLease(db,auth,now);
+  if(!directResearchArchiveRun(db,auth.request_id))rejectArchive('direct_archive_not_selected');
+  const source_ts='t4-direct:'+value.command_id,file_id='t4-direct-sha256:'+hash;
+  const receipt=storeResearchArchive(db,{request_id:auth.request_id,hash,source_ts,file_id},bytes,{[DIRECT]:true});
+  return {...receipt,request_id:auth.request_id,bytes:bytes.length,transport:'t4_direct_archive_v1'};
+ });
+}
+export function storeResearchArchive(db,event,bytes,{hostCompletionFile=null,[DIRECT]:direct=false}={}){
  let decoded;try{decoded=decodeResearchArchive(bytes);}catch{rejectArchive('invalid_archive');}
  const {value,files,hash}=decoded;
  if(hash!==event.hash||value.request_id!==event.request_id)rejectArchive('archive_envelope_mismatch');
+ if(directResearchArchiveRun(db,event.request_id)!==direct)rejectArchive('archive_transport_mismatch');
  const prior=db.prepare('SELECT hash,file_id,source_ts FROM research_archives WHERE command_id=? OR hash=?').all(value.command_id,hash);
  if(prior.length){
   if(prior.length!==1||prior[0].hash!==hash)rejectArchive('archive_command_id_conflict');
@@ -128,7 +192,9 @@ export function storeResearchArchive(db,event,bytes,{hostCompletionFile=null}={}
   }
  }
  let originalUpload=null;
- if(hostCompletionFile!==null){
+ if(direct){
+  if(hostCompletionFile!==null)rejectArchive('archive_transport_mismatch');
+ }else if(hostCompletionFile!==null){
   const proof=pendingHostCompletion(db,event.request_id,hash,hostCompletionFile,bytes.length);
   if(!proof||event.file_id!=='t4-sha256:'+hash||!event.source_ts.includes(':complete:'+proof.post.operation_id+':'+proof.complete.operation_id+':'))
    rejectArchive('archive_original_upload');
@@ -290,7 +356,7 @@ function storedSlackCompletion(db,request,hash,host){
  }
  return null;
 }
-export function readResearchArchive(db,id,q){
+export function readResearchArchive(db,id,q,{direct=false}={}){
  requireThat(keys(q,'query_id,action,hash,offset')&&UUID.test(q.query_id)&&['head','manifest','file','receipt'].includes(q.action)&&Number.isSafeInteger(q.offset)&&q.offset>=0,'Exact research query required');
  const day=canonicalRequestDate(id),head=db.prepare('SELECT hash FROM research_archive_heads WHERE report_date=?').get(day)?.hash??null;
  const common={request_id:id,report_date:day,query_id:q.query_id,head_sha256:head};
@@ -299,7 +365,8 @@ export function readResearchArchive(db,id,q){
   const row=db.prepare('SELECT command_id,source_ts,file_id FROM research_archives WHERE request_id=? AND hash=?').get(id,q.hash);
   const host=verifiedHostProvenance(db,row,q.hash);
   if(host?.status==='rejected')return {...common,archive_sha256:q.hash,...host};
-  const stored=host?{command_id:row.command_id,...host}:row;
+  const direct=row?.source_ts==='t4-direct:'+row?.command_id&&row?.file_id==='t4-direct-sha256:'+q.hash&&directResearchArchiveRun(db,id);
+  const stored=host?{command_id:row.command_id,...host}:direct?{command_id:row.command_id,transport:'t4_direct_archive_v1',receipt_id:row.source_ts}:row;
   const events=db.prepare("SELECT source_ts,phase,diagnostic FROM research_archive_events WHERE kind='save' AND request_id=? AND hash=? ORDER BY source_ts DESC LIMIT 8").all(id,q.hash).map(r=>({...r,diagnostic:r.diagnostic?JSON.parse(r.diagnostic):null}));
   const completion=host?.original_completion_operation_id?storedSlackCompletion(db,id,q.hash,host):null;
   return {...common,archive_sha256:q.hash,status:stored?'stored':events.length?events.every(r=>r.diagnostic?.outcome==='rejected')?'rejected':'pending':'not_found',stored:stored??null,
@@ -329,7 +396,7 @@ export function readResearchArchive(db,id,q){
  const packet=db.prepare('SELECT bytes FROM research_archives WHERE hash=?').get(owner.hash);
  const f=decodeResearchArchive(Buffer.from(packet.bytes)).files.find(f=>f.sha256===q.hash);
  if(q.offset>f.bytes||q.offset%ARCHIVE_CHUNK!==0)return {...common,sha256:q.hash,status:'rejected',code:'invalid_file_offset'};
- const chunk=f.data.subarray(q.offset,q.offset+ARCHIVE_CHUNK);
+ const chunk=f.data.subarray(q.offset,q.offset+(direct?64*1024:ARCHIVE_CHUNK));
  return {...common,sha256:f.sha256,total_bytes:f.bytes,offset:q.offset,content_base64:chunk.toString('base64'),chunk_sha256:digest(chunk),next_offset:q.offset+chunk.length<f.bytes?q.offset+chunk.length:null};
 }
 function readyHostReply(db,row){

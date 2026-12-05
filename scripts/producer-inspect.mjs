@@ -1,3 +1,4 @@
+import {directResearchArchiveRun,validPublisherSource} from './research-archive.mjs';
 import {pendingSubmissionClause} from './report-bundle-parts.mjs';
 import {assertFence,isFencedOut} from './producer-admission-fence.mjs';
 import {editionIntakeRejected} from './publisher-intake-state.mjs';
@@ -12,7 +13,7 @@ export function inspectCommand(value){
  return value;
 }
 const exists=(db,name)=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-export async function inspectPublisherDay(state,config,command,sourceTs,{now=()=>performance.now(),stagedRequest=null}={}){
+export async function inspectPublisherDay(state,config,command,sourceTs,{now=()=>performance.now(),stagedRequest=null,directDate=false}={}){
  inspectCommand(command);requireThat(TS.test(sourceTs),'Inspect source invalid');
  const db=state.db,started=now(),budget=()=>{const elapsed=now()-started;requireThat(Number.isFinite(elapsed)&&elapsed>=0&&elapsed<=45000,'Publisher inspection read budget exceeded');};
  // Keep one read snapshot, but never materialize the historical BLOB set.
@@ -42,8 +43,8 @@ export async function inspectPublisherDay(state,config,command,sourceTs,{now=()=
    budget();requireThat(Number.isSafeInteger(row.bundle_size)&&row.bundle_size>0&&row.bundle_size<=MAX_BUNDLE,'Publisher original bundle too large');
    const original=read.get(row.id);requireThat(original,'Publisher original record absent');
    const bundle=await decodeBundle(Buffer.from(original.bytes));budget();
-   requireThat(bundle.hash===row.hash&&bundle.data.request_id===row.id&&TS.test(row.source_ts),'Publisher original binding invalid');
    const detail=JSON.parse(original.detail);
+   requireThat(bundle.hash===row.hash&&bundle.data.request_id===row.id&&validPublisherSource(db,row,detail),'Publisher original binding invalid');
    if(row.id===command.request_id)requireThat(bundle.report.date===command.report_date&&row.hash===command.bundle_sha256,'Publisher request conflicts with query');
    if(bundle.report.date!==command.report_date)continue;
    requireThat(row.id===command.request_id&&row.hash===command.bundle_sha256||(bundle.report.revision===1||bundle.report.revision_notice)&&canonicalRequestDate(row.id)===command.report_date,'Publisher day occupied');
@@ -57,7 +58,13 @@ export async function inspectPublisherDay(state,config,command,sourceTs,{now=()=
    // Absence is stronger than request-ID not_found. Relevant messages must be
    // scanned; unresolved envelopes cannot be silently omitted.
    const boundary=config.durable_intake?.not_before,dayStart=Date.parse(command.report_date+'T00:00:00+08:00')/1000;
-   requireThat(TS.test(boundary??'')&&Number(boundary)<=dayStart&&scan&&scan.watermark>=sourceTs,'Publisher scan does not prove date absence');
+   if(directDate){
+    requireThat(directResearchArchiveRun(db,command.request_id)&&
+      !db.prepare("SELECT 1 FROM slack_submission_events WHERE request_id LIKE ? AND phase!='fenced' LIMIT 1").get('morning-'+command.report_date.replaceAll('-','')+'-r%'),
+      'Direct date conflicts with legacy publication intake');
+   }else{
+    requireThat(TS.test(boundary??'')&&Number(boundary)<=dayStart&&scan&&scan.watermark>=sourceTs,'Publisher scan does not prove date absence');
+   }
    for(const row of inbox){
     // Retained fenced envelopes are provably ineligible under this installed
     // server gate, not claimed to be unexecuted Slack operations. Revalidate the

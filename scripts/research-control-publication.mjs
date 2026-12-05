@@ -1,3 +1,4 @@
+import {directResearchArchiveRun} from './research-archive.mjs';
 import {isReportPart,partScope} from './report-bundle-parts.mjs';
 import {originalRunId,publicationPermit} from './research-page-authority.mjs';
 import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget} from './research-budget.mjs';
@@ -27,6 +28,7 @@ const need=(ok,code)=>{if(!ok)reject(code);};
 // a prior immutable external intent. It never permits a second intent either.
 export function permitSubmission(db,c,row,stored=null){
  need(controlledDate(c,row.request_id),'retired_publication_entry');
+ need(!directResearchArchiveRun(db,originalRunId(row.request_id)),'publication_transport_mismatch');
  const envelope=db.prepare('SELECT permit_id FROM research_control_submissions WHERE source_ts=?').get(row.source_ts);
  const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(originalRunId(row.request_id)),permit=publicationPermit(db,run,envelope?.permit_id);
  need(run&&isRepositoryResearchPlan(JSON.parse(Buffer.from(run.plan))),'retired_plan_read_only');

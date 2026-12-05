@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {acceptProducerDay,encodeBundle} from '../scripts/report-handoff.mjs';
-import {inspectDay,DAY_PREFIX} from '../scripts/producer-day.mjs';
+import {assertDirectCutover,inspectDay,DAY_PREFIX} from '../scripts/producer-day.mjs';
 import {HandoffState,handoffScope} from '../scripts/handoff-state.mjs';
 import {PublisherInbox} from '../scripts/publisher-inbox.mjs';
 import {replyScheduledStatus} from '../scripts/scheduled-delivery-bridge.mjs';
@@ -106,5 +106,46 @@ test('day discovery keeps an occupied historical legacy bundle byte-for-byte aft
   const after=s.db.prepare('SELECT * FROM jobs WHERE id=?').get(id);
   assert.deepEqual(after,before);assert(Buffer.from(after.bytes).equals(bytes));
   assert.equal(s.db.prepare('SELECT count(*) n FROM jobs').get().n,1);
+ }finally{s.close();}
+});
+
+
+test('direct-only discovery requires a drained cutover and does not invent legacy coverage',async()=>{
+ const s=setup();try{
+  const direct={...config,direct_cutover:{first_report_date:DAY,legacy_stopped_at:(Date.parse(DAY+"T06:00:00+08:00")/1000).toFixed(6)}};
+  const probe=c=>inspectDay(s,c,command,source,async()=>empty(),Date.now,{direct:true});
+  assert.equal((await probe(direct)).state,'empty');
+  assert.doesNotThrow(()=>assertDirectCutover(s.db,direct));
+  s.db.prepare("INSERT INTO publisher_inbox(source_ts,request_id,file_id,hash) VALUES (?,?,?,?)").run(source,id,'F123','a'.repeat(64));
+  assert.throws(()=>assertDirectCutover(s.db,direct),/legacy work not settled/);
+  s.db.prepare("UPDATE publisher_inbox SET phase='admitted'").run();
+  await assert.rejects(probe({...direct,direct_cutover:{...direct.direct_cutover,first_report_date:'2026-11-02'}}),/historical day scan incomplete/);
+  s.db.prepare("UPDATE publisher_intake_scan SET upper_bound=?,page_cursor='next'").run(source);
+  await assert.rejects(probe(direct),/not drained/);
+  await assert.rejects(probe(config),/cutover boundary/);
+ }finally{s.close();}
+});
+
+
+test('cutover keeps old unpermitted attempts while requiring current legacy work to finish',()=>{
+ const s=setup();try{
+  const cutoff=(Date.parse(DAY+'T06:00:00+08:00')/1000).toFixed(6);
+  const direct={...config,direct_cutover:{first_report_date:DAY,legacy_stopped_at:cutoff}};
+  s.db.exec('CREATE TABLE research_control_runs(request_id TEXT,report_date TEXT,lease_until INTEGER,permit TEXT)');
+  const insert=s.db.prepare('INSERT INTO research_control_runs VALUES(?,?,?,?)');
+  insert.run('morning-20261031-r1','2026-10-31',Date.parse('2026-10-31T15:00:00+08:00'),null);
+  s.db.prepare('UPDATE research_control_runs SET lease_until=? WHERE report_date=?').run(Date.parse(DAY+'T00:10:00+08:00'),'2026-10-31');
+  assert.doesNotThrow(()=>assertDirectCutover(s.db,direct));
+  s.db.prepare('UPDATE research_control_runs SET lease_until=? WHERE report_date=?').run(Date.parse(DAY+'T06:01:00+08:00'),'2026-10-31');
+  assert.throws(()=>assertDirectCutover(s.db,direct),/legacy edition not finished/);
+  s.db.prepare('UPDATE research_control_runs SET lease_until=? WHERE report_date=?').run(Date.parse(DAY+'T00:10:00+08:00'),'2026-10-31');
+  s.db.exec("UPDATE research_control_runs SET permit='retained-permit'");
+  assert.throws(()=>assertDirectCutover(s.db,direct),/legacy edition not finished/);
+  s.db.exec('UPDATE research_control_runs SET permit=NULL');
+  insert.run(id,DAY,Date.parse(DAY+'T05:00:00+08:00'),null);
+  assert.throws(()=>assertDirectCutover(s.db,direct),/legacy edition not finished/);
+  s.db.prepare('DELETE FROM research_control_runs WHERE request_id=?').run(id);
+  s.db.exec("CREATE TABLE scheduled_status_replies(phase TEXT); INSERT INTO scheduled_status_replies VALUES('queued')");
+  assert.throws(()=>assertDirectCutover(s.db,direct),/legacy work not settled/);
  }finally{s.close();}
 });

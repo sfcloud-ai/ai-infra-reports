@@ -25,8 +25,8 @@ import {PublisherInbox} from '../scripts/publisher-inbox.mjs';
 import {propose} from '../scripts/propose.mjs';
 import {FakeGitHub} from './helpers/fake-github.mjs';
 import {encodeBundle} from '../scripts/report-handoff.mjs';
-import {installResearchArchive,storeResearchArchive,decodeResearchArchive} from '../scripts/research-archive.mjs';
-import {installResearchControl,installReportParts,migrateResearchControl,assertResearchControl,executeResearchControl,researchSourceIdentity,decodeResearchControl,preparePublicationCheck,RESEARCH_CONTROL_SCHEMA,researchOperationDispatchValid} from '../scripts/research-control.mjs';
+import {installResearchArchive,storeResearchArchive,decodeResearchArchive,selectDirectResearchArchive,receiveDirectResearchArchive} from '../scripts/research-archive.mjs';
+import {installResearchControl,installReportParts,migrateResearchControl,assertResearchControl,executeResearchControl,executeDirectResearchControl,consumeDirectDispatch,researchCommandReceipt,researchSourceIdentity,decodeResearchControl,preparePublicationCheck,RESEARCH_CONTROL_SCHEMA,researchOperationDispatchValid} from '../scripts/research-control.mjs';
 import {advanceResearchControl,queueResearchControl,pendingResearchControls,researchControlHealth} from '../scripts/research-control-inbox.mjs';
 import {handoffTick} from '../scripts/run-handoff.mjs';
 import {nativeResearchAuthority,researchCommandText,verifyResearchControlReceipt,CONTROL_THREAD_TOOL} from '../scripts/research-control-client.mjs';
@@ -1678,7 +1678,8 @@ function continuationFixture(status='partial',earlySource=false,oldBody=false,or
  }
  return {s,run,first,added,manifest,next,originalInput,content};
 }
-test('research resumes from immutable nested GET receipts with separate failed context',()=>{
+for(const variant of ['legacy','direct','direct timeout'])test('research resumes from immutable nested GET receipts: '+variant,()=>{
+ const direct=variant!=='legacy';
  const s=setup();
  try{
   const plan=JSON.parse(layeredPlan());plan.model_stages=['research','editor'];
@@ -1689,19 +1690,19 @@ test('research resumes from immutable nested GET receipts with separate failed c
    return Buffer.from(JSON.stringify(c));
   };
   const ref=bytes=>({bytes:bytes.length,sha256:digest(bytes)});
-  const fetch=(name,failed=false)=>{
+  const fetch=(name,failed=false,timeout=false)=>{
    const op=source('https://example.org/'+name);commit('reserve',{operations:[op]});
    const body=failed?Buffer.alloc(0):Buffer.from(name);
-   const row={operation_id:op.operation_id,input_sha256:op.input_sha256,source_id:name,url:op.input.url,
-    status:failed?'failed':'ok',elapsed_seconds:2,artifacts:{'response.body.bin':ref(body)}};
-   const raw=Buffer.from(JSON.stringify({...row,request_id:id,content_sha256:digest(body),http_status:failed?0:200,
-    curl_exit_code:failed?35:0,dispatch_started:true,attempts_in_this_operation:1,response_complete:!failed,error:failed?'TLS':''}));
+   const row={operation_id:op.operation_id,input_sha256:op.input_sha256,...(direct?{}:{source_id:name}),url:op.input.url,
+    status:timeout?'timeout':failed?'failed':'ok',elapsed_seconds:2,artifacts:{'response.body.bin':ref(body)}};
+   const raw=Buffer.from(JSON.stringify({...row,...(direct?{transport:'node_https_v1',transport_exit_code:failed?1:0}:{}),request_id:id,content_sha256:digest(body),http_status:failed?0:200,
+    curl_exit_code:failed?35:0,dispatch_started:true,attempts_in_this_operation:1,response_complete:!failed,error:timeout?'timeout':failed?'TLS':''}));
    const binding={operation_id:op.operation_id,archive_sha256:archive(s,{'result.json':raw,'body.bin':body}),file_sha256:digest(raw)};
    const settled=commit('settle',{...binding,elapsed_seconds:2,outcome:'acknowledged',native_result:null});
    return {binding,row:{...row,raw_result:ref(raw),settlement:{original_command:ref(settled),archive_sha256:binding.archive_sha256,result_sha256:digest(raw)}},
     input:{operation_id:op.operation_id,result_sha256:digest(raw),body_sha256:digest(body),status:row.status},raw,settled};
   };
-  const old=fetch('old'),original=Buffer.from(JSON.stringify({request_id:id,stage:'research',sources:[old.row]}));
+  const old=fetch('old',variant==='direct timeout',variant==='direct timeout'),original=Buffer.from(JSON.stringify({request_id:id,stage:'research',sources:[old.row]}));
   const first={...source('research','model'),input_sha256:digest(original)};
   commit('reserve',{operations:[first]});
   const partial=Buffer.from(JSON.stringify({request_id:id,operation_id:first.operation_id,stage:'research',input_sha256:digest(original),status:'partial',elapsed_seconds:10}));
@@ -1727,9 +1728,12 @@ test('research resumes from immutable nested GET receipts with separate failed c
 });
 
 test('editor continuation reads a bound findings inventory before classifying new content',()=>{
- for(const repeated of [false,true]){
+ for(const variant of ['new','repeated','timeout without body','success without body']){
+  const repeated=variant==='repeated';
   const common={request_id:id,operation_id:randomUUID(),stage:'research',input_sha256:'a'.repeat(64)};
-  const record={operation_id:randomUUID(),input_sha256:'b'.repeat(64),result_sha256:'c'.repeat(64),body_sha256:digest(Buffer.from(repeated?'new original source body':'prior bytes'))};
+  const record={operation_id:randomUUID(),input_sha256:'b'.repeat(64),result_sha256:'c'.repeat(64),
+   body_sha256:variant.endsWith('without body')?null:digest(Buffer.from(repeated?'new original source body':'prior bytes')),
+   status:variant.startsWith('timeout')?'timeout':'ok'};
   const findings=Buffer.from(JSON.stringify({...common,source_records:{prior:record}}));
   const outputs=[{name:'findings.json',sha256:digest(findings)}];
   const research=Buffer.from(JSON.stringify({...common,outputs,status:'partial',elapsed_seconds:1}));
@@ -1739,7 +1743,8 @@ test('editor continuation reads a bound findings inventory before classifying ne
   try{
    const op=f.next({},{research:original.research});
    const answer=execute(f.s,command('reserve',{operations:[op]},f.run));
-   if(repeated)assert.equal(answer.code,'model_continuation_no_new_content');
+   if(variant==='success without body')assert.equal(answer.code,'model_continuation_original_source_reference');
+   else if(repeated)assert.equal(answer.code,'model_continuation_no_new_content');
    else assert.equal(answer.status,'committed',JSON.stringify(answer));
   }finally{f.s.close();}
  }
@@ -2300,7 +2305,7 @@ test('editor recognizes research continuation through an authenticated successfu
   const oldInput=Buffer.from(JSON.stringify({request_id:id,stage:'research',sources:[]})),research={...source('research','model'),max_seconds:30,input_sha256:digest(oldInput)};call('reserve',{operations:[research]});
   const prior=settle(research,{request_id:id,operation_id:research.operation_id,stage:'research',input_sha256:research.input_sha256,status:'ok',elapsed_seconds:10});
   const added=source('https://example.org/new-research-evidence'),body=Buffer.from('new actual source');call('reserve',{operations:[added]});
-  const sr=settle(added,{request_id:id,operation_id:added.operation_id,input_sha256:added.input_sha256,url:added.input.url,status:'ok',elapsed_seconds:10,response_complete:true,curl_exit_code:0,http_status:200,error:'',content_sha256:digest(body)},{'body.txt':body});
+  const sr=settle(added,{request_id:id,operation_id:added.operation_id,input_sha256:added.input_sha256,url:added.input.url,status:'ok',elapsed_seconds:10,response_complete:true,transport:'node_https_v1',transport_exit_code:0,http_status:200,error:'',content_sha256:digest(body)},{'body.txt':body});
   const binding={previous_operation_id:research.operation_id,checkpoint_archive_sha256:prior.archive,checkpoint_file_sha256:prior.file,added_evidence:[{operation_id:added.operation_id,archive_sha256:sr.archive,file_sha256:sr.file}]};
   const payload=Buffer.from(JSON.stringify({request_id:id,stage:'research',sources:[{operation_id:added.operation_id,result_sha256:sr.file,body_sha256:digest(body)}],continuation:binding})),manifest=Buffer.from(JSON.stringify({schema_version:'model_prepublication_continuation_v1',request_id:id,stage:'research',...binding,payload_sha256:digest(payload)}));
   const h=archive(f.s,{'old.json':oldInput,'manifest.json':manifest,'payload.json':payload}),continued={...source('research','model'),max_seconds:30,input_sha256:digest(manifest),input:{previous_operation_id:research.operation_id,checkpoint_archive_sha256:prior.archive,checkpoint_file_sha256:prior.file,continuation_archive_sha256:h}};call('reserve',{operations:[continued]});
@@ -2484,4 +2489,494 @@ for(const mode of ['original','resumed','takeover'])test('T4 custody of an ackno
   assert.equal(checked.status,0,checked.stderr);
   assert.equal(digest(await readFile(filePath)),sealed);
  }finally{s.close();await rm(dir,{recursive:true,force:true});}
+});
+
+
+test('T4 atomically consumes a reserve grant and treats lost acknowledgement as observation only',()=>{
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan());
+  selectDirectResearchArchive(s.db,config,{request_id:id,owner_id:ownerA,epoch:run.epoch},now);
+  const one=source(),two=source('https://example.org/two');
+  const cmd=command('reserve',{operations:[one,two]},run);
+  const reserved=executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(cmd)),now);
+  assert.equal(reserved.dispatch_granted,true,reserved.code);
+  const request={id,command_id:cmd.command_id,operation_id:one.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,cmd.command_id).original_grant_receipt_sha256};
+  assert.throws(()=>consumeDirectDispatch(s.db,config,{...request,receipt_hash:'f'.repeat(64)},now+10),/direct_dispatch_grant/);
+  assert.throws(()=>consumeDirectDispatch(s.db,config,{...request,operation_id:randomUUID()},now+10),/direct_dispatch_fenced/);
+  assert.throws(()=>consumeDirectDispatch(s.db,config,request,now+10),/direct_source_requires_preparation/);
+  assert.equal(researchCommandReceipt(s.db,id,one.operation_id).status,'not_found');
+  const preparation=consumeDirectDispatch(s.db,config,{...request,operation:'source-prepare'},now+10);
+  assert.deepEqual(consumeDirectDispatch(s.db,config,{...request,operation:'source-prepare'},now+11),preparation);
+  const startRequest={...request,operation:'source-start'};
+  const granted=consumeDirectDispatch(s.db,config,startRequest,now+12);
+  assert.equal(granted.status,'dispatch_consumed');assert.equal(granted.reserved_seconds,one.max_seconds);
+  assert.deepEqual(granted.input,one.input);
+  assert.equal(researchCommandReceipt(s.db,id,preparation.source_start_command_id).original_result.dispatch_granted,false);
+  assert.throws(()=>consumeDirectDispatch(s.db,config,startRequest,now+13),/direct_dispatch_consumed/);
+  const second={...request,operation_id:two.operation_id,operation:'source-prepare'};
+  assert.throws(()=>consumeDirectDispatch(s.db,config,second,now+60000),/direct_dispatch_expired/);
+  s.db.prepare('UPDATE research_control_runs SET epoch=epoch+1 WHERE request_id=?').run(id);
+  assert.throws(()=>consumeDirectDispatch(s.db,config,second,now+10),/direct_dispatch_fenced/);
+ }finally{s.close();}
+});
+for(const [kind,format] of [['source','versioned'],['source','unversioned'],['source','single-step'],
+ ['source','original-success'],['source','original-empty-success'],['source','original-failure'],['source','unhashed-failure'],['model','model']]){
+test('direct '+format+' cannot settle measured work without its consumed host grant',async()=>{
+ const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan()),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const op=kind==='source'?source():source('editor','model');
+  const reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
+  assert.equal(grant.dispatch_granted,true,grant.code);
+  if(kind==='source'&&format!=='versioned'){
+   // Recreate the immutable receipt written by the earlier host protocol.
+   delete grant.direct_grant.source_dispatch_version;
+   s.db.prepare('UPDATE research_control_commands SET result=? WHERE command_id=?')
+    .run(JSON.stringify(grant),reservation.command_id);
+  }
+  const staged=kind==='source'&&['versioned','unversioned'].includes(format);
+  const dispatch={id,command_id:reservation.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reservation.command_id).original_grant_receipt_sha256};
+  let archiveHead=null;
+  const attempt=(grantCommandId)=>{
+   const body=Buffer.from(format==='original-empty-success'?'':'ok'),headers=Buffer.alloc(0),bodyHash=digest(body);
+   const result={request_id:id,operation_id:op.operation_id,input_sha256:op.input_sha256,
+    grant_command_id:grantCommandId,status:'ok',elapsed_seconds:1,body_sha256:bodyHash,
+    ...(kind==='model'?{stage:'editor'}:{url:op.input.url,transport:'node_https_v1',dispatch_started:true,
+     attempts_in_this_operation:1,content_sha256:bodyHash,artifacts:{
+      'response.body.bin':{bytes:body.length,sha256:bodyHash},
+      'response.headers.bin':{bytes:headers.length,sha256:digest(headers)}}})};
+   let packet;
+   if(kind==='source'&&!staged){
+    delete result.artifacts;
+    const failed=format.endsWith('-failure');
+    if(format.startsWith('original-')){
+     delete result.transport;
+     delete result.dispatch_started;
+     delete result.attempts_in_this_operation;
+     delete result.content_sha256;
+    }
+    if(failed){
+     result.status='failed';
+     delete result.body_sha256;
+     delete result.content_sha256;
+    }else result.bytes=body.length;
+    const bytes=Buffer.from(JSON.stringify(result)+'\n');
+    const root='role-evidence/'+op.operation_id;
+    const files=[['result.json',bytes],...(failed?[]:[['body',body]])].map(([name,data])=>
+     ({path:root+'/'+name,sha256:digest(data),content_base64:data.toString('base64')}));
+    const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+     request_id:id,report_date:DAY,previous_sha256:archiveHead,files}));
+    packet={bytes:wire,archive_sha256:digest(wire),result_sha256:digest(bytes)};
+   }else packet=packRoleResult({result,body_base64:body.toString('base64'),headers_base64:''},
+    op.operation_id,randomUUID(),archiveHead);
+   const stored=receiveDirectResearchArchive(s.db,config,auth,packet.archive_sha256,packet.bytes,now+15);
+   assert.equal(stored.hash,packet.archive_sha256);
+   assert.equal(stored.transport,'t4_direct_archive_v1');
+   archiveHead=packet.archive_sha256;
+   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+    archive_sha256:archiveHead,file_sha256:packet.result_sha256,native_result:null},grant.run),now+16);
+  };
+  const code='direct_'+kind+'_result_binding';
+  assert.equal(attempt(reservation.command_id).code,code);
+  if(staged){
+   consumeDirectDispatch(s.db,config,{...dispatch,operation:'source-prepare'},now+10);
+   assert.equal(attempt(reservation.command_id).code,code);
+  }
+  const unsettled=s.db.prepare('SELECT phase,elapsed_seconds FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
+  assert.equal(unsettled.phase,'intent');
+  assert.equal(unsettled.elapsed_seconds,null);
+  consumeDirectDispatch(s.db,config,{...dispatch,operation:staged?'source-start':'dispatch'},now+12);
+  assert.equal(attempt(randomUUID()).code,code);
+  const valid=attempt(reservation.command_id);
+  assert.equal(valid.status,'committed',valid.code);
+  assert.equal(valid.run.charged_seconds,1);
+ }finally{s.close();}
+});
+}
+for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','33727aae8f8a1ad1e1589f8b1516add1334c8458']){
+test('opted-in Editor settles once using the exact host clock pair from the original request ('+briefPin+')',async()=>{
+ const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
+ const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');
+ const s=setup();
+ try{
+  installResearchRecovery(s.db,'hosted editor clock test');
+  const plan=JSON.parse(layeredPlan());
+  plan.files[HOSTED_EDITOR_CLOCK_INPUT]=HOSTED_EDITOR_CLOCK_SHA256;
+  plan.model_stages=['research','editor','review'];
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const fabricated=Buffer.from(JSON.stringify(plan)).toString('base64');
+  assert.equal(direct(command('claim',{plan_base64:fabricated}),now).code,'plan_repository_inputs');
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM research_control_runs').get().n,0);
+  plan.prompt_commit_sha=briefPin==='legacy'?HOSTED_EDITOR_CLOCK_BRIEF_SHA:briefPin;
+  const base64=Buffer.from(JSON.stringify(plan)).toString('base64');
+  assert.equal(execute(s,command('claim',{plan_base64:base64})).code,'direct_editor_clock_plan_required');
+  const claimed=direct(command('claim',{plan_base64:base64}),now);
+  assert.equal(claimed.status,'claimed',claimed.code);
+  const frozen=direct(command('inputs',{},claimed.run),now);
+  assert.equal(frozen.status,'committed',frozen.code);
+  let run=frozen.run;
+  const auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  const op=source('editor','model'),scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
+  assert.equal(direct(command('reserve',{operations:[op]},run),now).code,'direct_editor_clock_plan_required');
+  assert.equal(direct(command('reserve',{operations:[op],editor_clock_version:1},run),now).code,
+   'direct_editor_requires_settled_research');
+  const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
+  const research=source('research','model'),researchCommand=command('reserve',{operations:[research]},run);
+  const researchGrant=direct(researchCommand,now);
+  assert.equal(researchGrant.status,'committed',researchGrant.code);
+  consumeDirectDispatch(s.db,config,{id,command_id:researchCommand.command_id,operation_id:research.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,researchCommand.command_id).original_grant_receipt_sha256},now);
+  const researchOutput=Buffer.from('{}');
+  const packed=packRoleResult({result:{stage:'research',stage_status:'partial',status:'partial',request_id:id,
+   operation_id:research.operation_id,grant_command_id:researchCommand.command_id,input_sha256:research.input_sha256,
+   output_sha256:digest(researchOutput),elapsed_seconds:1,dispatch_started:true},body_base64:researchOutput.toString('base64')},
+   research.operation_id,randomUUID(),null);
+  receiveDirectResearchArchive(s.db,config,auth,packed.archive_sha256,packed.bytes,now);
+  const completed=direct(command('settle',{operation_id:research.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+   archive_sha256:packed.archive_sha256,file_sha256:packed.result_sha256,native_result:null},researchGrant.run),now);
+  assert.equal(completed.status,'committed',completed.code);
+  run=completed.run;
+  const reserve=command('reserve',{operations:[op],editor_clock_version:1},run);
+  const grant=direct(reserve,now);
+  assert.equal(grant.direct_grant.editor_clock_version,1);
+  const claim={id,command_id:reserve.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256};
+  assert.throws(()=>consumeDirectDispatch(s.db,config,claim,now+1),/direct_editor_clock_client_required/);
+  const dispatch=consumeDirectDispatch(s.db,config,{...claim,editor_clock_version:1},now+1);
+  const secret='c'.repeat(64);
+  // The two machines' wall clocks are independent.
+  const began=new Date(now-15000).toISOString(),ended=new Date(now-14000).toISOString();
+  const first={...scope,clock:'node_hrtime_v1',host_clock_version:1,execution_sha256:digest(secret),
+   grant_command_id:reserve.command_id,grant_revision:grant.run.revision,epoch:grant.run.epoch,
+   input_sha256:op.input_sha256,reserved_seconds:op.max_seconds,native_dispatch:dispatch,
+   started_at:began,start_monotonic_ns:'1000000000'};
+  const startBytes=Buffer.from(JSON.stringify(first));
+  const finish={...scope,stage_start_sha256:digest(startBytes),finished_at:ended,end_monotonic_ns:'2000000000',elapsed_seconds:1};
+  const finishBytes=Buffer.from(JSON.stringify(finish));
+  const commit=(phase,raw,t)=>{
+   const command_id=editorClockId(op.operation_id,phase);
+   return commitEditorClock(s.db,id,command_id,{action:EDITOR_CLOCK_ACTION,request_id:id,command_id,
+    operation_id:op.operation_id,phase,clock_base64:raw.toString('base64'),execution_secret:secret},t);
+  };
+  const pair=[['start.json',startBytes],['finish.json',finishBytes]];
+  let head=packed.archive_sha256;
+  const finishAttempt=(files,t,status='ok')=>{
+   const stage=Buffer.from(JSON.stringify({...first,...finish,stage_status:status,status}));
+   const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+    request_id:id,report_date:DAY,previous_sha256:head,files:[...files,['result.json',stage]].map(([path,data])=>
+     ({path:'editor/'+op.operation_id+'/stage-'+path,sha256:digest(data),content_base64:data.toString('base64')}))}));
+   head=digest(wire);
+   assert.equal(receiveDirectResearchArchive(s.db,config,auth,head,wire,t).hash,head);
+   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+    archive_sha256:head,file_sha256:digest(stage),native_result:null},grant.run),t+1);
+  };
+  assert.equal(commit('start',startBytes,now+10).dispatch_granted,false);
+  assert.equal(finishAttempt(pair,now+12).code,'direct_editor_clock_binding');
+  assert.equal(finishAttempt(pair,now+14,'failed').code,'direct_editor_clock_binding');
+  assert.equal(commit('finish',finishBytes,now+1010).dispatch_granted,false);
+  assert.equal(finishAttempt([pair[0],['finish.json',Buffer.concat([finishBytes,Buffer.from(' ')])]],now+1012).code,'direct_editor_clock_binding');
+  const valid=finishAttempt(pair,now+1014);
+  assert.equal(valid.status,'committed',valid.code);
+  assert.equal(valid.run.charged_seconds,2);
+  const repeated=direct(command('settle',{operation_id:op.operation_id,outcome:'unknown',elapsed_seconds:null,
+   archive_sha256:null,file_sha256:null,native_result:null},valid.run),now+1016);
+  assert.equal(repeated.code,'operation_unsettled');
+ }finally{s.close();}
+});
+}
+
+test('older frozen direct plan cannot opt in to hosted Editor timing',()=>{
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan());
+  selectDirectResearchArchive(s.db,config,{request_id:id,owner_id:ownerA,epoch:run.epoch},now);
+  const op=source('editor','model');
+  const direct=args=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(command('reserve',args,run))),now);
+  assert.equal(direct({operations:[op],editor_clock_version:1}).code,'direct_editor_clock_plan_required');
+  const grant=direct({operations:[op]});
+  assert.equal(grant.dispatch_granted,true);
+  assert.equal(grant.direct_grant.editor_clock_version,undefined);
+ }finally{s.close();}
+});
+
+test('direct v3 cannot turn a body with Slack-style sibling metadata into a zero-dispatch settlement',()=>{
+ const s=setup();
+ try{
+  const run=start(s),auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const op=source(),reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
+  assert.equal(grant.dispatch_granted,true,grant.code);
+  const body=Buffer.from(JSON.stringify({status:'not_dispatched'}));
+  const sibling=Buffer.from(JSON.stringify({operation_id:op.operation_id,sha256:digest(body),
+   kind:'source',key:op.key,input_sha256:op.input_sha256,input:op.input,bytes:body.length,
+   elapsed_seconds:1,max_seconds:op.max_seconds,attempts:1,exit_code:0,http_status:'200',error:''}));
+  const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
+   request_id:id,report_date:DAY,previous_sha256:null,files:[['response',body],['result.json',sibling]].map(([path,data])=>
+    ({path,sha256:digest(data),content_base64:data.toString('base64')}))}));
+  const hash=digest(wire);
+  assert.equal(receiveDirectResearchArchive(s.db,config,auth,hash,wire,now+13).hash,hash);
+  const result=direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+   archive_sha256:hash,file_sha256:digest(body),native_result:null},grant.run),now+14);
+  assert.equal(result.code,'source_not_dispatched_evidence');
+  assert.equal(s.db.prepare('SELECT phase FROM research_control_ops WHERE operation_id=?').get(op.operation_id).phase,'intent');
+ }finally{s.close();}
+});
+for(const consumed of [false,true])test(consumed?'direct consumed dispatch rejects a local claim of zero network calls':'direct expired undispatched grant preserves the original receipt and never replays dispatch',()=>{
+ const s=setup();
+ try{
+  let run=start(s,layeredPlan());
+  const auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const op=source(),cmd=command('reserve',{operations:[op]},run),bytes=Buffer.from(JSON.stringify(cmd));
+  const direct=(c,clock)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),clock);
+  const reserved=executeDirectResearchControl(s.db,config,bytes,now);
+  assert.equal(reserved.dispatch_granted,true);
+  assert.equal(executeDirectResearchControl(s.db,config,bytes,now+2000).dispatch_granted,false);
+  assert.equal(direct(command('resume',{operation_id:op.operation_id},reserved.run),now+3000).code,'resume_dispatch_not_proven_unstarted');
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_control_events').get().n,0);
+  const stamp=reserved.direct_grant.issued_at;
+  const clock=now+70000;
+  const observation=Buffer.from(JSON.stringify({artifact_kind:'local_dispatch_observation_not_settlement',request_id:id,status:'not_dispatched_grant_expired',dispatch_started:false,source_requests:0,operation_ids:[op.operation_id],command_id:cmd.command_id,receipt_ts:stamp,observed_at:new Date(clock).toISOString()}));
+  const original=Buffer.from(JSON.stringify({type:'control_observed',result:reserved})+'\n');
+  const before=s.db.prepare('SELECT count(*) n FROM research_control_commands').get().n;
+  const independent=researchCommandReceipt(s.db,id,cmd.command_id);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_control_commands').get().n,before);
+  assert.equal(independent.original_hash,digest(bytes));
+  assert.equal(independent.original_grant_receipt_sha256,digest(original));
+  assert.equal(independent.original_result.dispatch_granted,false);
+  if(consumed){
+   const identity={id,command_id:cmd.command_id,operation_id:op.operation_id,receipt_hash:digest(original)};
+   consumeDirectDispatch(s.db,config,{...identity,operation:'source-prepare'},now+4000);
+   consumeDirectDispatch(s.db,config,{...identity,operation:'source-start'},now+4001);
+  }
+  assert.notEqual(independent.original_grant_receipt_sha256,digest(JSON.stringify({result:reserved,type:'control_observed'})+'\n'));
+  const result=Buffer.from(JSON.stringify({schema_version:'source_not_dispatched_v1',request_id:id,operation_id:op.operation_id,url:op.input.url,input_sha256:op.input_sha256,status:'not_dispatched',dispatch_started:false,source_requests:0,elapsed_seconds:null,reserved_seconds:op.max_seconds,observation_sha256:digest(observation),grant_command_id:cmd.command_id,grant_receipt_ts:stamp,grant_receipt_sha256:digest(original),grant_transport:'t4_direct_control_v1'}));
+  const packet=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),request_id:id,report_date:DAY,previous_sha256:null,
+   files:[['observation.json',observation],['result.json',result],['grant.json',original]].map(([path,data])=>({path,sha256:digest(data),content_base64:data.toString('base64')}))}));
+  const hash=digest(packet);
+  receiveDirectResearchArchive(s.db,config,auth,hash,packet,clock);
+  const settled=direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:null,archive_sha256:hash,file_sha256:digest(result),native_result:null},reserved.run),clock);
+  if(consumed){
+   assert.equal(settled.status,'rejected');assert.equal(settled.code,'source_not_dispatched_evidence');
+   assert.equal(s.db.prepare('SELECT phase FROM research_control_ops WHERE operation_id=?').get(op.operation_id).phase,'intent');
+   assert.equal(settled.run.charged_seconds,op.max_seconds);
+   return;
+  }
+  assert.equal(settled.status,'committed',settled.code);
+  assert.equal(settled.run.charged_seconds,op.max_seconds);
+  assert.equal(settled.cancellation_settlement_version,1);
+ }finally{s.close();}
+});
+
+for(const scenario of ['late-preparation','lock-busy','lock-busy-expired','lost-expiry','late-start','expired-execution','lost-start','completed-get','failed-get'])test('staged direct source preserves the start boundary: '+scenario,async()=>{
+ const {executeDirectSource}=await import('../scripts/direct-source-executor.mjs');
+ const {DirectSourceNotDispatched,directClient}=await import('../scripts/direct-research-client.mjs');
+ const {packRoleResult}=await import('../scripts/direct-role-archive.mjs');
+ const {Readable}=await import('node:stream');
+ const s=setup(),folder=await mkdtemp(join(tmpdir(),'source-start-boundary-'));
+ try{
+  const frozen=layeredPlan(),run=start(s,frozen);
+  let auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  selectDirectResearchArchive(s.db,config,auth,now);
+  const op=source(),direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
+  const reservation=command('reserve',{operations:[op]},run),grant=direct(reservation,now);
+  assert.equal(grant.status,'committed');
+  const bytes=Buffer.from(JSON.stringify({type:'control_observed',result:grant})+'\n'),receipt_hash=digest(bytes);
+  const grantPath=join(folder,'grant.json'),timingPath=join(folder,'timing.json');
+  await writeFile(grantPath,bytes);
+  const hostOffset=2000;
+  await writeFile(timingPath,JSON.stringify({receipt_sha256:receipt_hash,request_started_ms:0,wall_started_ms:now-hostOffset}));
+  const identity={id,command_id:reservation.command_id,operation_id:op.operation_id,receipt_hash};
+  assert.throws(()=>consumeDirectDispatch(s.db,config,{...identity,operation:'source-start'},now+500),
+   /direct_source_preparation_binding/);
+  let tick=3000,prep,record,gets=0,locked=false,localStop;
+  const canceled=['late-preparation','lock-busy-expired','lost-expiry'].includes(scenario);
+  let lostExpiry=false;
+  const verbs=[];
+  const request=async(_host,[operation,claimedId,command_id,operation_id,hash])=>{
+   verbs.push(operation);
+   assert.deepEqual({id:claimedId,command_id,operation_id,receipt_hash:hash},identity);
+   if(operation==='source-start'&&!locked&&['lock-busy','lock-busy-expired'].includes(scenario)){
+    locked=true;
+    if(scenario==='lock-busy-expired')tick=60500;
+    return {status:'not_started',code:'handoff_lock_busy',retryable:true};
+   }
+   const result=consumeDirectDispatch(s.db,config,{...identity,operation},now+tick-hostOffset);
+   if(operation==='source-prepare'){
+    prep=result;
+    tick=canceled&&scenario!=='lock-busy-expired'?60500:3500;
+   }else if(operation==='source-start'){
+    if(scenario==='lost-start')throw new Error('lost_start_reply');
+    if(scenario==='late-start')tick=63000;
+    if(scenario==='expired-execution')tick=grant.direct_grant.dispatch_deadline_ms-now+hostOffset+1000;
+   }
+   if(operation==='source-expiry'&&scenario==='lost-expiry'&&!lostExpiry&&result.status==='source_dispatch_expired'){
+    lostExpiry=true;
+    throw new Error('lost_expiry_reply');
+   }
+   return result;
+  };
+  const options={host:'test-t4',request,monotonic:()=>tick,wall:()=>now+tick-hostOffset,clock:()=>tick,
+   onSourceStopped:async observation=>{localStop=observation;},
+   wait:async ms=>{tick+=ms;},
+   get:async()=>{
+    gets++;tick+=100;
+    const failed=scenario==='failed-get';
+    return Object.assign(Readable.from(failed?[]:[Buffer.from('independent source bytes')]),
+     {complete:true,statusCode:failed?503:200,httpVersion:'1.1',rawHeaders:[]});
+   }};
+  const runSource=()=>executeDirectSource({grantPath,timingPath,operation:op.operation_id,url:op.input.url,sourceHosts:['example.org']},options);
+  const completed=['completed-get','failed-get','late-start','lock-busy'].includes(scenario);
+  if(completed){
+   const output=await runSource();
+   record={result:output.result,body_base64:output.sourceArtifacts.body.toString('base64'),
+    headers_base64:output.sourceArtifacts.headers.toString('base64')};
+   assert.equal(gets,1);
+   assert.equal(output.result.status,scenario==='failed-get'?'failed':'ok');
+  }else{
+   await assert.rejects(runSource(),error=>{
+    if(scenario==='lost-expiry'){
+     assert.match(error.message,/lost_expiry_reply/);
+    }else if(canceled){
+     assert.ok(error instanceof DirectSourceNotDispatched);
+     record=error.record;
+    }else{
+     assert.ok(!(error instanceof DirectSourceNotDispatched));
+     assert.match(error.message,scenario==='lost-start'?/lost_start_reply/:/stale_direct_dispatch/);
+    }
+    return true;
+   });
+   assert.equal(gets,0);
+  }
+  let settledAt=now+70000,current=grant.run,settlementOwner=ownerA;
+  if(scenario==='lost-expiry'){
+   const stopPath=join(folder,'stop.json');
+   await writeFile(stopPath,JSON.stringify(localStop));
+   settledAt=grant.run.lease_until+1000;
+   const takeover=direct(command('claim',{plan_base64:frozen.toString('base64')},current,ownerB),settledAt);
+   assert.equal(takeover.status,'claimed',takeover.code);
+   current=takeover.run;
+   settlementOwner=ownerB;
+   auth={...auth,epoch:current.epoch,owner_id:ownerB};
+   tick=settledAt-now+hostOffset;
+   record=await directClient('test-t4',['source-stop-recover',id,grantPath,stopPath],request);
+   assert.deepEqual(await directClient('test-t4',['source-stop-recover',id,grantPath,stopPath],request),record);
+   await writeFile(stopPath,JSON.stringify({...localStop,grant_receipt_sha256:'0'.repeat(64)}));
+   await assert.rejects(directClient('test-t4',['source-stop-recover',id,grantPath,stopPath],request),
+    /direct_source_stop_binding/);
+   assert.equal(gets,0);
+  }
+  const expectedVerbs={
+   'late-preparation':['source-prepare','source-expiry','source-expiry'],
+   'lost-expiry':['source-prepare','source-expiry','source-expiry','source-expiry','source-expiry'],
+   'lock-busy':['source-prepare','source-start','source-start'],
+   'lock-busy-expired':['source-prepare','source-start','source-expiry','source-expiry']};
+  assert.deepEqual(verbs,expectedVerbs[scenario]??['source-prepare','source-start']);
+  if(canceled){
+   assert.equal(localStop.local_stop_at,record.observation.local_stop_at);
+   assert.ok(Date.parse(localStop.local_stop_at)<now+60000);
+   assert.ok(Date.parse(record.observation.observed_at)>=now+60000);
+   assert.deepEqual(consumeDirectDispatch(s.db,config,{...identity,operation:'source-expiry'},now+65000),
+    record.observation.source_expiry);
+  }else{
+   assert.equal(localStop,undefined);
+   assert.throws(()=>consumeDirectDispatch(s.db,config,{...identity,operation:'source-expiry'},now+65000),
+    /direct_dispatch_consumed/);
+   if(scenario==='lost-start'){
+    const stopPath=join(folder,'untrusted-stop.json');
+    await writeFile(stopPath,JSON.stringify({request_id:id,operation_id:op.operation_id,
+     grant_command_id:reservation.command_id,grant_receipt_sha256:receipt_hash,
+     local_stop_at:new Date(now+65000).toISOString(),source_preparation:prep}));
+    await assert.rejects(directClient('test-t4',['source-stop-recover',id,grantPath,stopPath],request),
+     /direct_dispatch_consumed/);
+    assert.equal(gets,0);
+   }
+  }
+  assert.equal(researchCommandReceipt(s.db,id,prep.preparation_command_id).original_result.status,'source_dispatch_prepared');
+  assert.equal(prep.preparation_command_id,op.operation_id,'preparation occupies the legacy dispatch key');
+  const lookup=researchCommandReceipt(s.db,id,prep.source_start_command_id);
+  assert.equal(lookup.status,canceled?'not_found':'observed');
+  let previous=null;
+  const putAndSettle=original=>{
+   const packet=packRoleResult(original,op.operation_id,randomUUID(),previous);
+   receiveDirectResearchArchive(s.db,config,auth,packet.archive_sha256,packet.bytes,settledAt);
+   previous=packet.archive_sha256;
+   const args={operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:packet.elapsed_seconds,
+    archive_sha256:packet.archive_sha256,file_sha256:packet.result_sha256,native_result:null};
+   const settled=direct(command('settle',args,current,settlementOwner),settledAt);
+   if(settled.status==='committed')current=settled.run;
+   return {settled,args};
+  };
+  if(!completed){
+   if(!record){
+    // Give the host even a fully bound preparatory receipt and a local claim
+    // of zero GETs. A committed start marker still makes it inadmissible.
+    const observation={artifact_kind:'local_dispatch_observation_not_settlement',status:'not_dispatched_grant_expired',
+     request_id:id,operation_ids:[op.operation_id],dispatch_started:false,source_requests:0,
+     command_id:reservation.command_id,receipt_ts:grant.direct_grant.issued_at,
+     observed_at:new Date(settledAt).toISOString(),source_preparation:prep};
+    record={grant_base64:bytes.toString('base64'),observation,result:{
+     schema_version:'source_not_dispatched_v1',request_id:id,operation_id:op.operation_id,url:op.input.url,
+     input_sha256:op.input_sha256,status:'not_dispatched',dispatch_started:false,source_requests:0,elapsed_seconds:null,
+     reserved_seconds:op.max_seconds,observation_sha256:digest(JSON.stringify(observation)+'\n'),
+     grant_command_id:reservation.command_id,grant_receipt_ts:grant.direct_grant.issued_at,
+     grant_receipt_sha256:receipt_hash,grant_transport:'t4_direct_control_v1'}};
+   }
+   const forged=structuredClone(record);
+   forged.observation.source_preparation.preparation_command_id=randomUUID();
+   forged.result.observation_sha256=digest(JSON.stringify(forged.observation)+'\n');
+   assert.equal(putAndSettle(forged).settled.code,'source_not_dispatched_evidence');
+   if(canceled){
+    const missing=structuredClone(record);
+    delete missing.observation.source_expiry;
+    missing.result.observation_sha256=digest(JSON.stringify(missing.observation)+'\n');
+    assert.equal(putAndSettle(missing).settled.code,'source_not_dispatched_evidence');
+   }
+   const fakeFailure={result:{request_id:id,operation_id:op.operation_id,input_sha256:op.input_sha256,
+    status:'failed',elapsed_seconds:0},body_base64:null};
+   assert.equal(putAndSettle(fakeFailure).settled.code,'direct_source_result_binding');
+  }
+  const {settled,args}=putAndSettle(record);
+  if(canceled){
+   assert.equal(settled.status,'committed',settled.code);
+   assert.equal(settled.cancellation_settlement_version,1);
+   assert.equal(settled.run.charged_seconds,op.max_seconds);
+   assert.equal(direct(command('settle',args,current,settlementOwner),settledAt+1).code,'operation_unsettled');
+   assert.throws(()=>consumeDirectDispatch(s.db,config,{...identity,operation:'source-start'},settledAt+1),
+    /direct_dispatch_fenced/);
+  }else if(completed){
+   assert.equal(settled.status,'committed',settled.code);
+   assert.ok(settled.run.charged_seconds<op.max_seconds);
+  }else{
+   assert.equal(settled.code,'source_not_dispatched_evidence');
+   assert.equal(current.charged_seconds,op.max_seconds);
+   assert.equal(direct(command('reserve',{operations:[source(op.input.url)]},current),settledAt+1).code,
+    'research_original_result_unknown');
+  }
+ }finally{s.close();await rm(folder,{recursive:true,force:true});}
+});
+
+test('staged direct source preparation cannot grant a model operation',()=>{
+ const s=setup();
+ try{
+  const run=start(s,layeredPlan());
+  selectDirectResearchArchive(s.db,config,{request_id:id,owner_id:ownerA,epoch:run.epoch},now);
+  const op=source('editor','model'),reserve=command('reserve',{operations:[op]},run);
+  const response=executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(reserve)),now);
+  assert.equal(response.status,'committed');
+  const request={id,command_id:reserve.command_id,operation_id:op.operation_id,
+   receipt_hash:digest(JSON.stringify({type:'control_observed',result:response})+'\n')};
+  for(const operation of ['source-prepare','source-start','source-expiry']){
+   assert.throws(()=>consumeDirectDispatch(s.db,config,{...request,operation},now+10),/direct_source_dispatch_kind/);
+  }
+  assert.equal(researchCommandReceipt(s.db,id,op.operation_id).status,'not_found');
+  assert.equal(consumeDirectDispatch(s.db,config,request,now+10).kind,'model');
+ }finally{s.close();}
 });

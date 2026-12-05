@@ -176,6 +176,7 @@ export async function advanceSubmission(state,config,slack,query=queryScheduled,
    requireCompleteEdition(bundle.report);
    if(stored){requireThat(stored.hash===row.hash&&stored.report_date===date&&Buffer.from(stored.bytes).equals(bytes),'Original staged bytes cannot change');}
    else{
+    requireReportEventKeyIntake(bundle.report);
     if(page)checkPage(bundle);
     else{requireThat(!db.prepare('SELECT 1 FROM slack_staged_bundles WHERE report_date=?').get(date),'Date already staged');await emptyDay(state,config,row,date,query,clock);}
    }

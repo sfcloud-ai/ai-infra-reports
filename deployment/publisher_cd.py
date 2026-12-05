@@ -1,7 +1,7 @@
 """固定主机入口：拉取通过 CI 的公开 main，在隔离环境验证后排空切换。"""
 
 import base64
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import datetime
 import hashlib
 import io
@@ -66,6 +66,8 @@ RESEARCH_ARCHIVE_SCHEMA = {
     'research_archive_heads': 'CREATE TABLE research_archive_heads(report_date TEXT PRIMARY KEY,hash TEXT NOT NULL)'
 }
 TABLES.update(RESEARCH_ARCHIVE_SCHEMA)
+DIRECT_RESEARCH_SCHEMA = "CREATE TABLE research_direct_archive_runs(request_id TEXT PRIMARY KEY NOT NULL)"
+TABLES.add("research_direct_archive_runs")
 ARCHIVE_RECOVERY_SCHEMA = 'CREATE TABLE research_control_archive_recovery(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL CHECK(version=1))'
 HOST_ARCHIVE_GUARD = """CREATE TRIGGER host_archive_native_guard BEFORE INSERT ON research_control_ops
 WHEN NEW.kind = 'native' AND substr(NEW.operation_key, 1, 8) = 'archive:'
@@ -317,7 +319,7 @@ def fenced_intake_is_ineligible(database, fence, row):
                 and grant[2] == file_id and (not grant[3] or grant[3] == source))
 
 
-def snapshot(path, settled=True, *, fingerprint=True):
+def snapshot(path, settled=True, *, fingerprint=True, revalidate_settlement=False):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
         database.execute("PRAGMA query_only=ON")
         database.execute("BEGIN")
@@ -344,6 +346,14 @@ def snapshot(path, settled=True, *, fingerprint=True):
         tables = database.execute("SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
         if not {"scope", "jobs"} <= {row[0] for row in tables} <= TABLES:
             raise ValueError("unsupported_ledger_schema")
+        direct = database.execute("SELECT type,name,sql FROM sqlite_master WHERE tbl_name='research_direct_archive_runs'").fetchall()
+        if direct:
+            expected = {("table", "research_direct_archive_runs", DIRECT_RESEARCH_SCHEMA),
+                        ("index", "sqlite_autoindex_research_direct_archive_runs_1", None)}
+            if set(direct) != expected or "research_control_runs" not in {row[0] for row in tables}:
+                raise ValueError("unsupported_direct_research_schema")
+            if database.execute("SELECT 1 FROM research_direct_archive_runs d LEFT JOIN research_control_runs r USING(request_id) WHERE r.request_id IS NULL LIMIT 1").fetchone():
+                raise ValueError("unbound_direct_research_run")
         fence = producer_fence_snapshot(database)
         submissions = database.execute("SELECT type,name,sql FROM sqlite_master WHERE tbl_name IN ('slack_submission_policy','slack_submission_events','slack_staged_bundles') ORDER BY name").fetchall()
         if submissions:
@@ -579,13 +589,13 @@ def snapshot(path, settled=True, *, fingerprint=True):
             rows = database.execute("SELECT * FROM " + name + " ORDER BY " + (",".join(keys) if keys else "rowid"))
             result.append([name, sql, [[{"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
                                       for value in row] for row in rows]])
-        if settled:
-            require_settled_operations(database, {row[0] for row in tables}, fence)
+        if settled or revalidate_settlement:
+            require_settled_operations(database, {row[0] for row in tables}, fence, allow_pending=not settled)
         if fingerprint:
             return hashlib.sha256(json.dumps(result, separators=(",", ":")).encode()).hexdigest()
 
 
-def require_settled_operations(database, table_names, fence):
+def require_settled_operations(database, table_names, fence, *, allow_pending=False):
     # A retained byte range waits for an external authenticated share.
     # Compatible releases resume it in place, including unknown POSTs.
     waiting = ""
@@ -593,22 +603,32 @@ def require_settled_operations(database, table_names, fence):
         waiting = (" AND NOT (phase='receiving' AND kind='part-0' AND EXISTS "
                    "(SELECT 1 FROM research_control_report_parts p WHERE p.part=0 "
                    "AND p.source_ts=slack_submission_events.source_ts AND p.file_id=slack_submission_events.file_id))")
+    pending_reasons = []
     if 'research_page_staged' in table_names and database.execute("SELECT 1 FROM research_page_staged WHERE phase!='admitted'").fetchone():
-        raise Deferred('unfinished_page_submission')
-    if 'slack_submission_policy' in table_names and (database.execute("SELECT 1 FROM slack_submission_events WHERE phase!='done' AND NOT coalesce(phase='fenced' AND json_extract(diagnostic,'$.stage')='research_publication' AND json_extract(diagnostic,'$.outcome')='rejected',0)" + waiting).fetchone()
-                        or database.execute("SELECT 1 FROM slack_staged_bundles WHERE phase!='admitted'").fetchone()):
-        raise Deferred('unfinished_slack_submission')
+        pending_reasons.append('unfinished_page_submission')
+    if 'slack_submission_policy' in table_names:
+        if database.execute("SELECT 1 FROM slack_submission_events WHERE phase='fenced' AND diagnostic IS NOT NULL AND NOT json_valid(diagnostic)").fetchone():
+            raise ValueError('invalid_slack_submission_diagnostic')
+        if (database.execute("SELECT 1 FROM slack_submission_events WHERE phase!='done' AND NOT coalesce(phase='fenced' AND json_extract(diagnostic,'$.stage')='research_publication' AND json_extract(diagnostic,'$.outcome')='rejected',0)" + waiting).fetchone()
+                or database.execute("SELECT 1 FROM slack_staged_bundles WHERE phase!='admitted'").fetchone()):
+            pending_reasons.append('unfinished_slack_submission')
     if 'publisher_inbox' in table_names:
-        pending = database.execute("SELECT request_id,hash,file_id,source_ts,phase,diagnostic FROM publisher_inbox WHERE phase!='admitted'").fetchall()
-        if any(row[4] != 'fenced' or not (settled_edition_intake(row) or fence and fenced_intake_is_ineligible(database, fence, row[:4])) for row in pending):
-            raise Deferred('in_flight_or_unknown_operation')
+        pending = database.execute("SELECT request_id,hash,file_id,source_ts,phase,diagnostic FROM publisher_inbox WHERE phase!='admitted'")
+        for row in pending:
+            if row[4] != 'fenced' or not (settled_edition_intake(row) or fence and fenced_intake_is_ineligible(database, fence, row[:4])):
+                pending_reasons.append('in_flight_or_unknown_operation')
     if 'scheduled_handoffs' in table_names:
-        require_settled_scheduled(database)
-    for name, phase in (("publisher_inbox", "admitted"), ("jobs", "receipt_sent"), ("notices", "sender_reported"), ("notice_commands", "response_sent"), ("notice_recovery_authorizations", "consumed"), ("remote_native_runs", "complete"), ("remote_native_ops", "acknowledged"), ("scheduled_status_replies", "sent")):
-        if name == 'publisher_inbox':
-            continue
+        try:
+            require_settled_scheduled(database)
+        except Deferred as error:
+            pending_reasons.append(str(error))
+    for name, phase in (("jobs", "receipt_sent"), ("notices", "sender_reported"), ("notice_commands", "response_sent"), ("notice_recovery_authorizations", "consumed"), ("remote_native_runs", "complete"), ("remote_native_ops", "acknowledged"), ("scheduled_status_replies", "sent")):
         if name in table_names and database.execute("SELECT count(*) FROM " + name + " WHERE phase!=?", (phase,)).fetchone()[0]:
-            raise Deferred("in_flight_or_unknown_operation")
+            pending_reasons.append('in_flight_or_unknown_operation')
+    # Revalidation must execute the same integrity checks. Healthy unfinished
+    # work can continue once the guard clears, so only deployment requires drain.
+    if pending_reasons and not allow_pending:
+        raise Deferred(pending_reasons[0])
 
 
 def require_settled_scheduled(database):
@@ -752,8 +772,14 @@ def unit_for(unit, release, node, config):
         key = line.partition("=")[0]
         if key in counts:
             counts[key] += 1
-            line = ("WorkingDirectory=" + str(release) if key == "WorkingDirectory" else
-                    "ExecStart=" + str(node / "bin/node") + " scripts/publisher-service.mjs " + str(config) + " --live")
+            if key == "WorkingDirectory":
+                line = "WorkingDirectory=" + str(release)
+            else:
+                mode_match = re.search(r"""[ \t]+(?:(--live(?:-direct)?)|"(--live(?:-direct)?)"|'(--live(?:-direct)?)')[ \t]*$""", line)
+                if not mode_match:
+                    raise ValueError("ambiguous_service_unit")
+                mode = next(value for value in mode_match.groups() if value)
+                line = "ExecStart=" + str(node / "bin/node") + " scripts/publisher-service.mjs " + str(config) + " " + mode
         lines.append(line)
     if counts != {"WorkingDirectory": 1, "ExecStart": 1}:
         raise ValueError("ambiguous_service_unit")
@@ -838,6 +864,7 @@ def stage(config, candidate, operation):
             if not path.is_symlink():
                 os.chmod(path, 0o555 if path.stat().st_mode & 0o111 else 0o444)
     proof = {**candidate, "source_files": {name: hashlib.sha256(data).hexdigest() for name, (data, _) in files.items()},
+             "report_event_key_version": json.loads(files["package.json"][0]).get("reportEventKeyVersion"),
              "config_sha256": digest(Path(config["publisher_config"])), "unit_sha256": digest(Path(config["unit"])),
              "validation": "npm run check", "validation_network": "none", "production_credentials_mounted": False}
     save(operation / "staged.json", proof)
@@ -1001,6 +1028,22 @@ def cancellation_settlement_runtime_required(database):
     return required
 
 
+DIRECT_RESEARCH_CAPABILITY = "const direct=await import('./scripts/research-archive.mjs');if(direct.DIRECT_RESEARCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT_EVENT_KEY_VERSION!==1)throw Error('report_event_keys_require_compatible_release');"
+DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
+DIRECT_PUBLICATION_BASE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_BASE_RUNTIME_VERSION!==1)throw Error('direct_publication_base_requires_compatible_release');"
+DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_EDITOR_CLOCK_PINS = (
+    "const clockPins=await import('./scripts/repository-research-inputs.mjs');"
+    "for(const {plan} of s.db.prepare(`SELECT plan FROM research_control_runs WHERE "
+    "json_extract(CAST(plan AS TEXT),'$.files.\"ai_brief/resources/editor-clock-v1.json\"') IS NOT NULL`).iterate()){"
+    "const frozen=JSON.parse(Buffer.from(plan));"
+    "if(!clockPins.hostedEditorClockPlan(frozen))throw Error('direct_research_requires_compatible_release');"
+    "clockPins.repositoryResearchInputs(frozen);}"
+)
+DIRECT_DISPATCH_CAPABILITY = "const dispatch=await import('./scripts/research-control.mjs');if(dispatch.DIRECT_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_REVISION_CAPABILITY = "const revision=await import('./scripts/research-archive.mjs');if(revision.DIRECT_REVISION_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 HOST_ARCHIVE_CAPABILITY = "const host=await import('./scripts/research-control.mjs');if(host.HOST_ARCHIVE_RECEIPT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
 
 
@@ -1026,7 +1069,16 @@ def compatibility(config, release, operation, expected):
         expected = copied_fingerprint
     elif copied_fingerprint != expected:
         raise ValueError("state_changed_during_backup")
+    copied = json.loads(Path(config["publisher_config"]).read_text())
     with closing(sqlite3.connect(database)) as isolated:
+        needs_direct_gate = direct_publication_gate_required(isolated, copied)
+        needs_direct_base = direct_publication_base_required(isolated)
+        needs_direct = direct_research_runtime_required(isolated)
+        needs_direct_revision = direct_revision_runtime_required(isolated)
+        needs_direct_dispatch = direct_dispatch_runtime_required(isolated)
+        needs_direct_source_dispatch = direct_source_dispatch_runtime_required(isolated)
+        needs_editor_clock = editor_clock_runtime_required(isolated)
+        needs_report_event_keys = report_event_key_runtime_required(isolated)
         needs_report_parts = isolated.execute("SELECT 1 FROM sqlite_master WHERE name='research_control_report_parts'").fetchone() is not None
         needs_archive_recovery = archive_recovery_runtime_required(isolated)
         needs_host_archive = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone()
@@ -1041,13 +1093,28 @@ def compatibility(config, release, operation, expected):
         needs_revision = revision_runtime_required(isolated)
         needs_repository_inputs = repository_inputs_runtime_required(isolated)
         needs_layered_budget = isolated.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_recovery_installation'").fetchone() is not None
-    copied = json.loads(Path(config["publisher_config"]).read_text())
     copied["state_dir"] = "/probe"
     (probe / "publisher.json").write_text(json.dumps(copied))
     for path in (probe, database, probe / "publisher.json"):
         os.chown(path, config["uid"], config["gid"])
         path.chmod(0o700 if path.is_dir() else 0o600)
     script = "import{readFileSync}from'node:fs';import{HandoffState,handoffScope}from'./scripts/handoff-state.mjs';import{NoticeOutbox,notificationScope}from'./scripts/notice-outbox.mjs';import * as runtime from'./scripts/run-handoff.mjs';"
+    if needs_direct:
+        script += DIRECT_RESEARCH_CAPABILITY
+    if needs_direct_revision:
+        script += DIRECT_REVISION_CAPABILITY
+    if needs_direct_dispatch:
+        script += DIRECT_DISPATCH_CAPABILITY
+    if needs_direct_source_dispatch:
+        script += DIRECT_SOURCE_DISPATCH_CAPABILITY
+    if needs_editor_clock:
+        script += DIRECT_EDITOR_CLOCK_CAPABILITY
+    if needs_direct_gate:
+        script += DIRECT_PUBLICATION_GATE_CAPABILITY
+    if needs_direct_base:
+        script += DIRECT_PUBLICATION_BASE_CAPABILITY
+    if needs_report_event_keys:
+        script += REPORT_EVENT_KEY_CAPABILITY
     if needs_report_parts:
         script += "const parts=await import('./scripts/report-bundle-parts.mjs');if(parts.REPORT_PART_VERSION!==1)throw Error('report_parts_require_compatible_release');"
     if needs_archive_recovery:
@@ -1085,7 +1152,10 @@ def compatibility(config, release, operation, expected):
         script += "const cancellation=await import('./scripts/research-control.mjs');if(cancellation.CANCELLATION_PAGE_VERSION!==1)throw Error('cancellation_pages_require_compatible_release');"
     if needs_layered_budget:
         script += "const budget=await import('./scripts/research-control.mjs');if(budget.LAYERED_RESEARCH_BUDGET_VERSION!==1)throw Error('layered_budget_requires_compatible_release');"
-    script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));}finally{s.close();}"
+    script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));"
+    if needs_editor_clock:
+        script += DIRECT_EDITOR_CLOCK_PINS
+    script += "}finally{s.close();}"
     container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
               extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release))
     if snapshot(database) != expected:
@@ -1097,6 +1167,254 @@ def host_guard_present(path):
         return source.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='host_archive_native_guard'").fetchone() is not None
 
 
+
+def direct_dispatch_runtime_required(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_commands'").fetchone():
+        return False
+    return db.execute("""SELECT 1 FROM research_control_commands
+        WHERE json_extract(result,'$.status')='dispatch_consumed'
+        AND json_extract(result,'$.command_transport')='t4_direct_control_v1' LIMIT 1""").fetchone() is not None
+
+
+def direct_source_dispatch_runtime_required(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_commands'").fetchone():
+        return False
+    return db.execute("""SELECT 1 FROM research_control_commands
+        WHERE json_extract(result,'$.direct_grant.source_dispatch_version') IS NOT NULL
+        OR json_extract(result,'$.status') IN ('source_dispatch_prepared','source_dispatch_expired')
+        OR (json_extract(result,'$.status')='dispatch_consumed'
+            AND json_extract(result,'$.source_start_command_id') IS NOT NULL) LIMIT 1""").fetchone() is not None
+
+
+def direct_publication_gate_required(db, publisher_config):
+    # Direct mode can admit a new report. A pending direct job must also be
+    # protected if the service is restarted with the old route configured.
+    if publisher_config.get("direct_cutover") is not None:
+        return True
+    if not {"phase", "detail"} <= {column[1] for column in db.execute("PRAGMA table_info(jobs)")}:
+        return False
+    return db.execute("""SELECT 1 FROM jobs WHERE phase!='receipt_sent'
+        AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.intake_transport') END
+            ='t4_direct_publication_v1' LIMIT 1""").fetchone() is not None
+
+
+def direct_publication_base_required(db):
+    if not {"phase", "detail"} <= {column[1] for column in db.execute("PRAGMA table_info(jobs)")}:
+        return False
+    return db.execute("""SELECT 1 FROM jobs WHERE phase!='receipt_sent'
+        AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.publication_base_sha') END
+            IS NOT NULL LIMIT 1""").fetchone() is not None
+
+
+def validate_direct_gate_before_drain(config, database, rollback):
+    installed = json.loads(Path(config["publisher_config"]).read_text())
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+        required = direct_publication_gate_required(source, installed)
+        needs_base = direct_publication_base_required(source)
+    if not (required or needs_base):
+        return
+    script = (DIRECT_PUBLICATION_GATE_CAPABILITY if required else "") + (DIRECT_PUBLICATION_BASE_CAPABILITY if needs_base else "")
+    try:
+        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", script],
+                  uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
+    except CommandFailure as error:
+        if {b"Error: direct_publication_gate_requires_compatible_release",
+                b"Error: direct_publication_base_requires_compatible_release"}.intersection(error.output.splitlines()):
+            raise Deferred("direct_publication_gate_requires_manual_cutover") from None
+        raise
+
+
+def editor_clock_runtime_required(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_runs'").fetchone():
+        if db.execute("""SELECT 1 FROM research_control_runs
+            WHERE json_extract(CAST(plan AS TEXT), '$.files."ai_brief/resources/editor-clock-v1.json"') IS NOT NULL
+            LIMIT 1""").fetchone() is not None:
+            return True
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_commands'").fetchone():
+        return False
+    return db.execute("""SELECT 1 FROM research_control_commands
+        WHERE json_extract(result,'$.direct_grant.editor_clock_version') IS NOT NULL
+        OR json_extract(result,'$.status')='editor_clock_committed' LIMIT 1""").fetchone() is not None
+
+
+def _approved_json(blob, maximum, *, encoded=False):
+    if not isinstance(blob, (str, bytes)) or len(blob) > (4 * ((maximum + 2) // 3) if encoded else maximum):
+        return {}
+    try:
+        raw = base64.b64decode(blob, validate=True) if encoded else blob
+        value = json.loads(raw) if len(raw) <= maximum else None
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _needs_dotted_report_keys(bundle):
+    members = bundle.get("files")
+    if not isinstance(members, list) or len(members) > 64:
+        return False
+    for item in members:
+        if (isinstance(item, dict) and isinstance(item.get("path"), str)
+                and item["path"].endswith("/report.json")):
+            report = _approved_json(item.get("base64"), 128 * 1024, encoded=True)
+            entries = report.get("entries")
+            return isinstance(entries, list) and any(
+                isinstance(entry, dict) and isinstance(entry.get("event_key"), str)
+                and "." in entry["event_key"] for entry in entries
+            )
+    return False
+
+
+def report_event_key_runtime_required(db):
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    max_bundle = 8 * 1024 * 1024
+    # Staged/admitted bundles are durable even before Pages finishes.
+    for table in ("jobs", "slack_staged_bundles", "research_page_staged"):
+        if table in tables:
+            for (blob,) in db.execute(f"SELECT bytes FROM {table} WHERE length(bytes)<=?", (max_bundle,)):
+                if _needs_dotted_report_keys(_approved_json(blob, max_bundle)):
+                    return True
+    # A permit also binds original publication bytes before staging or admission.
+    # Unapproved Research or Editor archive members never fence rollback.
+    if "research_archives" in tables:
+        for table, run_column in (("research_control_runs", "request_id"), ("research_page_rounds", "run_id")):
+            if table not in tables:
+                continue
+            for permit_json, request_id in db.execute(f"SELECT permit,{run_column} FROM {table} WHERE permit IS NOT NULL"):
+                permit = _approved_json(permit_json, 8192)
+                bundle_hash = permit.get("bundle_sha256")
+                archive_hash = permit.get("archive_sha256")
+                if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                           for value in (bundle_hash, archive_hash)):
+                    continue
+                archived = db.execute(
+                    "SELECT bytes FROM research_archives WHERE request_id=? AND hash=? AND length(bytes)<=?",
+                    (request_id, archive_hash, 16 * 1024 * 1024),
+                ).fetchone()
+                if not archived:
+                    continue
+                members = _approved_json(archived[0], 16 * 1024 * 1024).get("files")
+                if not isinstance(members, list):
+                    continue
+                for item in members:
+                    if isinstance(item, dict) and item.get("sha256") == bundle_hash:
+                        if _needs_dotted_report_keys(_approved_json(item.get("content_base64"), max_bundle, encoded=True)):
+                            return True
+    return False
+
+
+def direct_revision_runtime_required(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_direct_archive_runs'").fetchone():
+        return False
+    return db.execute("SELECT 1 FROM jobs WHERE source_ts GLOB 't4-direct-revise:*' LIMIT 1").fetchone() is not None
+
+
+def direct_research_runtime_required(db):
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "research_direct_archive_runs" in tables:
+        return True
+    if "research_control_commands" not in tables:
+        return False
+    return db.execute("""SELECT 1 FROM research_control_commands
+        WHERE json_extract(result,'$.command_transport')='t4_direct_control_v1' LIMIT 1""").fetchone() is not None
+
+
+@contextmanager
+def publisher_ledger_lock(database):
+    import fcntl
+    fd = os.open(database.parent / "handoff.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        lock = os.fstat(fd)
+        if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1 or lock.st_mode & 0o077:
+            raise ValueError("publisher_ledger_lock_insecure")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Deferred("publisher_ledger_lock_busy") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def validate_active_ledger(control, database, current, *, settled=True):
+    # Only a check performed on the active ledger can mark that ledger blocked.
+    # A pending delivery defers deployment but does not make the ledger unsafe.
+    markers = (control / "active-ledger-blocked.json",
+               database.parent / "active-ledger-blocked.json")
+    with publisher_ledger_lock(database):
+        try:
+            snapshot(database, settled=settled, fingerprint=False, revalidate_settlement=not settled)
+            if settled:
+                with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+                    direct = source.execute("SELECT 1 FROM sqlite_master WHERE name='research_direct_archive_runs'").fetchone()
+                    if direct and source.execute("""SELECT 1 FROM research_direct_archive_runs d
+                        JOIN research_control_runs r USING(request_id)
+                        LEFT JOIN jobs j ON j.id=r.request_id
+                        WHERE r.lease_until>? AND coalesce(j.phase,'')!='receipt_sent' LIMIT 1""",
+                        (time.time_ns() // 1_000_000,)).fetchone():
+                        raise Deferred("direct_research_lease_active")
+        except Deferred:
+            raise
+        except (OSError, ValueError, sqlite3.DatabaseError):
+            # Write the worker-visible copy first so a failure cannot leave it
+            # unguarded. Its directory is private to the service.
+            block = {"commit": current}
+            checker = os.environ.get("REPORT_CD_EXPECTED_SHA", "")
+            if os.environ.get("REPORT_CD_LEDGER_REVALIDATION_VERSION") == "1" and SHA.fullmatch(checker):
+                block.update(ledger_revalidation_version=1, checker_commit=checker)
+            for marker in reversed(markers):
+                save(marker, block)
+            raise
+        # Keep the trusted root marker until the worker-side deletion is
+        # durable. The same checker can retry safely after an interruption.
+        for marker in reversed(markers):
+            marker.unlink(missing_ok=True)
+            sync_ledger_marker_directory(marker.parent)
+
+
+def sync_ledger_marker_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def validate_dotted_keys_before_drain(config, database, rollback, *, candidate_writes_dotted_keys):
+    if not candidate_writes_dotted_keys:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+            if not report_event_key_runtime_required(source):
+                return
+    try:
+        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", REPORT_EVENT_KEY_CAPABILITY],
+                  uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
+    except CommandFailure as error:
+        if b"Error: report_event_keys_require_compatible_release" in error.output.splitlines():
+            raise Deferred("report_event_keys_require_manual_cutover") from None
+        raise
+
+
+def revalidate_blocked_ledger(config):
+    control = Path(config["control"])
+    database = Path(config["state"]) / "handoff.sqlite"
+    active = json.loads((control / "active.json").read_text())
+    if set(active) != {"commit"} or not SHA.fullmatch(active["commit"]):
+        raise ValueError("invalid_cd_active_record")
+    if (control / "pending.json").exists():
+        raise ValueError("cd_operation_requires_read_only_reconciliation")
+    if not any((directory / "active-ledger-blocked.json").exists() for directory in (control, database.parent)):
+        return {"status": "current", "commit": active["commit"]}
+    marker = control / "active-ledger-blocked.json"
+    checker = verified_control_entry_checker()
+    if not marker.is_file():
+        raise ValueError("ledger_repair_requires_versioned_checker_evidence")
+    admin_path(marker)
+    block = json.loads(marker.read_text())
+    if block != {"commit": active["commit"], "ledger_revalidation_version": 1, "checker_commit": checker}:
+        raise ValueError("ledger_repair_requires_versioned_checker_evidence")
+    validate_active_ledger(control, database, active["commit"], settled=False)
+    return {"status": "deferred", "reason": "active_ledger_revalidated_wait_for_health"}
+
+
 def _tick(config):
     control = Path(config["control"])
     active = json.loads((control / "active.json").read_text())
@@ -1106,10 +1424,13 @@ def _tick(config):
     if pending.exists():
         raise ValueError("cd_operation_requires_read_only_reconciliation")
     current = active["commit"]
+    database = Path(config["state"]) / "handoff.sqlite"
+    if ((control / "active-ledger-blocked.json").exists()
+            or (database.parent / "active-ledger-blocked.json").exists()):
+        raise Deferred("active_ledger_requires_verified_revalidation")
     if not health(config, current):
         raise Deferred("current_service_not_healthy")
-    database = Path(config["state"]) / "handoff.sqlite"
-    snapshot(database)
+    validate_active_ledger(control, database, current)
     candidate = select_candidate(current)
     expected = os.environ.get("REPORT_CD_EXPECTED_SHA")
     if expected is not None and (not SHA.fullmatch(expected)
@@ -1121,6 +1442,35 @@ def _tick(config):
     if blocked.exists() and json.loads(blocked.read_text()).get("commit") == candidate["commit"]:
         raise Deferred("candidate_previously_failed_inspect_record")
     host_guard = host_guard_present(database)
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+        direct_guard = direct_research_runtime_required(source)
+        direct_revision_guard = direct_revision_runtime_required(source)
+        dispatch_guard = direct_dispatch_runtime_required(source)
+        source_dispatch_guard = direct_source_dispatch_runtime_required(source)
+        editor_clock_guard = editor_clock_runtime_required(source)
+        report_event_key_guard = report_event_key_runtime_required(source)
+    if direct_guard or direct_revision_guard or dispatch_guard or source_dispatch_guard or editor_clock_guard or report_event_key_guard:
+        rollback = Path(config["base"]) / "releases" / current
+        try:
+            capability = DIRECT_RESEARCH_CAPABILITY if direct_guard else ""
+            if direct_revision_guard:
+                capability += DIRECT_REVISION_CAPABILITY
+            if dispatch_guard:
+                capability += DIRECT_DISPATCH_CAPABILITY
+            if source_dispatch_guard:
+                capability += DIRECT_SOURCE_DISPATCH_CAPABILITY
+            if editor_clock_guard:
+                capability += DIRECT_EDITOR_CLOCK_CAPABILITY
+            if report_event_key_guard:
+                capability += REPORT_EVENT_KEY_CAPABILITY
+            container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", capability],
+                      uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
+        except CommandFailure as error:
+            if b"Error: direct_research_requires_compatible_release" in error.output.splitlines():
+                raise Deferred("direct_research_requires_manual_cutover") from None
+            if b"Error: report_event_keys_require_compatible_release" in error.output.splitlines():
+                raise Deferred("report_event_keys_require_manual_cutover") from None
+            raise
     if host_guard:
         # The initially deployed reader may predate the retained receipts.
         # Check its rollback capability while the original service is running.
@@ -1143,7 +1493,7 @@ def _tick(config):
     unit = Path(config["unit"])
     if select_candidate(current) != candidate or digest(unit) != proof["unit_sha256"] or digest(Path(config["publisher_config"])) != proof["config_sha256"]:
         raise Deferred("deployment_inputs_changed")
-    snapshot(database)
+    validate_active_ledger(control, database, current)
     # The host receiver also owns deployment.lock. The normal publisher only
     # stores authenticated Slack events and cannot install the first host receipt.
     if not host_guard and host_guard_present(database):
@@ -1161,16 +1511,25 @@ def _tick(config):
     record = {"phase": "drain_intent", "before": current, "target": commit, "operation": str(operation),
               "pid": old["MainPID"], "config_sha256": proof["config_sha256"], "before_unit_sha256": proof["unit_sha256"],
               "target_unit_sha256": hashlib.sha256(target.encode()).hexdigest()}
-    save(pending, record)
-    run(["/bin/systemctl", "kill", "--kill-who=main", "--signal=SIGTERM", SERVICE])
-    deadline = time.monotonic() + 300
-    while time.monotonic() < deadline:
-        status = properties()
-        if status["MainPID"] == "0" and status["ActiveState"] == "inactive":
-            break
-        time.sleep(1)
-    else:
-        raise ValueError("publisher_drain_unconfirmed")
+    # A live worker can finish a publication while staging. Keep its write lock
+    # from the final compatibility check through confirmed process exit.
+    with publisher_ledger_lock(database):
+        validate_direct_gate_before_drain(config, database, Path(old["WorkingDirectory"]))
+        if not report_event_key_guard:
+            # A candidate can consume Slack publications before its first
+            # healthy tick. Demand a compatible rollback even on an empty ledger.
+            validate_dotted_keys_before_drain(config, database, Path(old["WorkingDirectory"]),
+                                              candidate_writes_dotted_keys=proof.get("report_event_key_version") == 1)
+        save(pending, record)
+        run(["/bin/systemctl", "kill", "--kill-who=main", "--signal=SIGTERM", SERVICE])
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            status = properties()
+            if status["MainPID"] == "0" and status["ActiveState"] == "inactive":
+                break
+            time.sleep(1)
+        else:
+            raise ValueError("publisher_drain_unconfirmed")
     expected = snapshot(Path(config["state"]) / "handoff.sqlite")
     record.update(phase="drained", state_sha256=expected)
     save(pending, record)
@@ -1329,7 +1688,8 @@ def active_admin_release(config, commit, *, stopped=False):
         argv = [executable, "scripts/publisher-service.mjs", config["publisher_config"], "--live"]
         commands = json.loads(run(["/usr/bin/busctl", "--json=short", "get-property", "org.freedesktop.systemd1",
             "/org/freedesktop/systemd1/unit/ai_2dreport_2dpublisher_2eservice", "org.freedesktop.systemd1.Service", "ExecStart"]))["data"]
-        if service.get("NeedDaemonReload") != "no" or len(commands) != 1 or commands[0][:3] != [executable, argv, False]:
+        valid = ([executable, argv, False], [executable, [*argv[:-1], "--live-direct"], False])
+        if service.get("NeedDaemonReload") != "no" or len(commands) != 1 or commands[0][:3] not in valid:
             raise Deferred("publisher_config_differs")
     return release
 
@@ -1375,13 +1735,21 @@ def run_admin(config, release, script, args, *, timeout=60):
     return outcome
 
 
+def verified_control_entry_checker():
+    checker = os.environ.get("REPORT_CD_EXPECTED_SHA", "")
+    if not SHA.fullmatch(checker) or os.environ.get("REPORT_CD_LEDGER_REVALIDATION_VERSION") != "1":
+        raise Deferred("control_entry_requires_ledger_revalidation_upgrade")
+    return checker
+
+
 def main():
     import fcntl
     args = sys.argv[1:]
     activation = len(args) == 2 and args[0] == "enable-report-parts" and SHA.fullmatch(args[1])
     receipt = (len(args) in (7, 8) and args[0] == 'receive-host-archive' and SHA.fullmatch(args[1])
                and (len(args) == 7 or re.fullmatch(r'\d{10}\.\d{6}', args[7])))
-    if sys.platform != "linux" or os.getuid() != 0 or (args != ["tick"] and not (activation or receipt)):
+    revalidate = args == ["revalidate-blocked-ledger"]
+    if sys.platform != "linux" or os.getuid() != 0 or (args != ["tick"] and not (activation or receipt or revalidate)):
         raise ValueError("fixed_linux_cd_entry_required")
     config = load_config()
     # The stable wrapper already holds control-entry.lock while invoking a
@@ -1397,7 +1765,11 @@ def main():
                 print(json.dumps({"status": "deferred", "reason": "deployment_lock_busy"}))
                 return
         try:
-            if receipt:
+            if args == ["tick"] or revalidate:
+                verified_control_entry_checker()
+            if revalidate:
+                result = revalidate_blocked_ledger(config)
+            elif receipt:
                 result = receive_host_archive(config, *args[1:])
             else:
                 result = enable_report_parts(config, args[1]) if activation else tick(config)

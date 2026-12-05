@@ -1,12 +1,18 @@
+import {validPublisherSource} from './research-archive.mjs';
 import {assertPageCorrectionDelivery} from './research-page-authority.mjs';
+import {permittedDirectReportBytes} from './research-control.mjs';
 import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
+export const DIRECT_PUBLICATION_GATE_RUNTIME_VERSION=1;
+export const DIRECT_PUBLICATION_BASE_RUNTIME_VERSION=1;
 const PR=new RegExp("^https://github.com/"+REPOSITORY+"/pull/([1-9][0-9]*)$");
 // An interrupted write must be reconciled before the original request advances.
 export async function advanceHandoff(state,id,io,schedulerActivation){
  let job=state.get(id);requireThat(job,"Unknown request");
+ const direct=job.detail.intake_transport==='t4_direct_publication_v1';
  if(["sending","receipt_unknown"].includes(job.phase)){
+  requireThat(!direct,"Direct publication cannot recover a Slack receipt");
   requireThat(typeof io.findReceipt==='function',"Unresolved external mutation; operator reconciliation required");
   const found=await io.findReceipt(job.source_ts,{schema_version:"1.0",status:"published",...job.detail.proof,pr:job.detail.pr});
   if(found){requireThat(/^\d{10}\.\d{6}$/.test(found),"Reconciled receipt timestamp missing");state.move(id,job.phase,"receipt_sent",{...job.detail,receipt_ts:found});}
@@ -14,9 +20,33 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  }
  const bundle=await decodeBundle(job.bytes);
  requireThat(bundle.hash===job.hash&&bundle.data.request_id===id,"Admitted report identity changed");
+ const projected=job.detail.publication_base_sha,publicationBase=projected??bundle.data.expected_base_sha;
+ requireThat(!projected||direct&&bundle.report.revision===1&&SHA.test(projected)&&
+  Number.isSafeInteger(job.detail.validation_run_id)&&job.detail.validation_run_id>0&&
+  ['pr_open','merged','verified','receipt_sent'].includes(job.phase),'Invalid original publication base recovery');
+ if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent'){
+  const row=state.db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id);
+  const permit=row?.permit?JSON.parse(row.permit):null;
+  requireThat(permit&&permit.permit_id===job.detail.permit_id&&permit.bundle_sha256===job.hash&&
+   validPublisherSource(state.db,job,job.detail)&&permittedDirectReportBytes(state.db,id,permit).equals(job.bytes),
+   'Direct publication settlement differs from admitted bundle');
+ }
  // A compatible rollback can finish a job that the later writer admitted.
  // Public proposal entry points do not supply this durable admission binding.
  const admittedReportSha256=digest(bundle.files.get(bundle.report.path+'report.json'));
+ if(direct&&!job.detail.validation_run_id&&
+    ['received','proposing','proposal_unknown','pr_open','merged','verified'].includes(job.phase)){
+  requireThat(typeof io.reconcileProposal==='function','Exact report PR must first be published through the Git gate');
+  assertPageCorrectionDelivery(state.db,bundle,schedulerActivation);
+  const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256,requireGitGate:true});
+  requireThat(result.outcome==='published'&&result.reused===true&&PR.test(result.url)&&SHA.test(result.sha)&&
+   Number.isSafeInteger(result.validation_run_id)&&result.validation_run_id>0&&
+   (!job.detail.pr||job.detail.pr===result.url&&job.detail.head===result.sha),
+   'Exact report PR must first be published through the Git gate');
+  const phase=['merged','verified'].includes(job.phase)?job.phase:'pr_open';
+  state.move(id,job.phase,phase,{...job.detail,pr:result.url,head:result.sha,validation_run_id:result.validation_run_id});
+  return;
+ }
  if(["proposing","proposal_unknown"].includes(job.phase)){
   requireThat(typeof io.reconcileProposal==='function',"Unresolved external mutation; operator reconciliation required");
   const result=await io.reconcileProposal(bundle.files,bundle.data.expected_base_sha,{admittedReportSha256});
@@ -69,7 +99,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   const reads=await Promise.allSettled([io.readCommit(job.detail.head),io.readCommit(commit)]);
   const failed=reads.find(read=>read.status==='rejected');if(failed)throw failed.reason;
   const [head,merge]=reads.map(read=>read.value);
-  requireThat(head.sha===job.detail.head&&merge.sha===commit&&SHA.test(head.tree?.sha)&&head.tree.sha===merge.tree?.sha&&head.parents?.length===1&&head.parents[0].sha===bundle.data.expected_base_sha&&merge.parents?.length===1&&merge.parents[0].sha===bundle.data.expected_base_sha,"Merge must contain the exact proposed tree and base (squash only)");
+  requireThat(head.sha===job.detail.head&&merge.sha===commit&&SHA.test(head.tree?.sha)&&head.tree.sha===merge.tree?.sha&&head.parents?.length===1&&head.parents[0].sha===publicationBase&&merge.parents?.length===1&&merge.parents[0].sha===publicationBase,"Merge must contain the exact proposed tree and base (squash only)");
   state.move(id,"pr_open","merged",{...job.detail,commit});return;
  }
  if(job.phase==="merged"){
@@ -81,7 +111,14 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   // Revalidate after a restart/delay before producing the success receipt.
   const proof=await io.verify(job.detail.commit,bundle);
   requireThat(proof.publication_status==="verified"&&proof.commit===job.detail.commit&&proof.bundle_sha256===job.hash,"Publication proof mismatch");
-  const detail={...job.detail,proof};if(!state.move(id,"verified","sending",detail))return;
+  const detail={...job.detail,proof};
+  if(direct){
+   requireThat(validPublisherSource(state.db,job,detail),
+     'Direct publication receipt binding differs');
+   state.move(id,'verified','receipt_sent',{...detail,receipt_transport:'t4_direct_publication_v1',receipt_id:job.source_ts});
+   return; // Scheduled WeCom still verifies its own independent delivery.
+  }
+  if(!state.move(id,"verified","sending",detail))return;
   try{
    const ts=await io.receipt(job.source_ts,{schema_version:"1.0",status:"published",...proof,pr:job.detail.pr});
    requireThat(/^\d{10}\.\d{6}$/.test(ts),"Receipt timestamp missing");
