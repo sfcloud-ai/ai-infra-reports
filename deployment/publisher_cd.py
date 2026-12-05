@@ -1033,6 +1033,14 @@ REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
+DIRECT_EDITOR_CLOCK_PINS = (
+    "const clockPins=await import('./scripts/repository-research-inputs.mjs');"
+    "for(const {plan} of s.db.prepare(`SELECT plan FROM research_control_runs WHERE "
+    "json_extract(CAST(plan AS TEXT),'$.files.\"ai_brief/resources/editor-clock-v1.json\"') IS NOT NULL`).iterate()){"
+    "const frozen=JSON.parse(Buffer.from(plan));"
+    "if(!clockPins.hostedEditorClockPlan(frozen))throw Error('direct_research_requires_compatible_release');"
+    "clockPins.repositoryResearchInputs(frozen);}"
+)
 DIRECT_DISPATCH_CAPABILITY = "const dispatch=await import('./scripts/research-control.mjs');if(dispatch.DIRECT_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_REVISION_CAPABILITY = "const revision=await import('./scripts/research-archive.mjs');if(revision.DIRECT_REVISION_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 HOST_ARCHIVE_CAPABILITY = "const host=await import('./scripts/research-control.mjs');if(host.HOST_ARCHIVE_RECEIPT_VERSION!==1)throw Error('host_archive_requires_compatible_release');"
@@ -1140,7 +1148,10 @@ def compatibility(config, release, operation, expected):
         script += "const cancellation=await import('./scripts/research-control.mjs');if(cancellation.CANCELLATION_PAGE_VERSION!==1)throw Error('cancellation_pages_require_compatible_release');"
     if needs_layered_budget:
         script += "const budget=await import('./scripts/research-control.mjs');if(budget.LAYERED_RESEARCH_BUDGET_VERSION!==1)throw Error('layered_budget_requires_compatible_release');"
-    script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));}finally{s.close();}"
+    script += "const c=(runtime.validateLiveConfig??runtime.validateConfig)(JSON.parse(readFileSync('/probe/publisher.json')));const s=new HandoffState('/probe/handoff.sqlite',handoffScope(c));try{if(c.research_control||s.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='research_control_policy'\").get()){const authority=await import('./scripts/research-control.mjs');authority.assertResearchControl(s.db,c);}if(c.notification_destination)new NoticeOutbox(s,notificationScope(c));"
+    if needs_editor_clock:
+        script += DIRECT_EDITOR_CLOCK_PINS
+    script += "}finally{s.close();}"
     container(config, release, ["/node/bin/node", "--input-type=module", "-e", script], uid=config["uid"], readonly=True,
               extra=["--mount", "type=bind,src=" + str(probe) + ",dst=/probe"] + legacy_dependency_mount(config, release))
     if snapshot(database) != expected:
