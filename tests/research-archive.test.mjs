@@ -608,6 +608,7 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    const call=spawnSync(process.execPath,[main,liveConfig,'submit',id,args.owner,String(args.epoch),args.permitId],{encoding:'utf8',timeout:15000});
    assert.equal(call.status,1,call.stdout+call.stderr);
    assert.equal(JSON.parse(call.stdout).code,'direct_report_admission_disabled');
+   await writeFile(join(dir,'handoff.lock'),'',{mode:0o600,flag:'wx'});
    const historical=spawnSync(process.execPath,[main,liveConfig,'publication',id,uuid],{encoding:'utf8',timeout:15000});
    assert.equal(historical.status,0,historical.stdout+historical.stderr);
    const readback=JSON.parse(historical.stdout);
