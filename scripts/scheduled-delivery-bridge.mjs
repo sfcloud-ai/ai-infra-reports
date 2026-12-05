@@ -12,6 +12,8 @@ import {inspectDay,dayCommand,DAY_PREFIX} from './producer-day.mjs';
 import {intakeStatus} from './publisher-inbox.mjs';
 import {submissionStatus} from './slack-submission.mjs';
 import {isOriginalManualRequest,originalManualDelivery} from './manual-delivery-fact.mjs';
+import {requireDirectInitialPublication} from './research-control.mjs';
+import {validPublisherSource} from './research-archive.mjs';
 export function statusImages(value){
  if(value===undefined)return [];
  requireThat(Array.isArray(value)&&value.length<=32,'Bounded image receipts required');
@@ -35,6 +37,11 @@ function boundReceipt(result,binding){
 }
 function deliveryStarted(result,binding){
  return boundReceipt(result,binding)&&(['sending','sent','unknown'].includes(result.status)||result.parts_sent>0);
+}
+function directAdmissionBlocked(code){
+ return Object.assign(Error('Direct scheduler admission blocked'),{
+  diagnostic:{stage:'scheduled_delivery',code,outcome:'not_started',retryable:false},
+ });
 }
 function earlierStartedRequest(db,day,revision){
  const rows=db.prepare("SELECT request_id,binding,result FROM scheduled_handoffs WHERE json_valid(binding) AND json_extract(binding,'$.report_date')=? AND phase IN ('observed','complete','superseded') ORDER BY (json_extract(result,'$.parts_sent')>0) DESC,poll_order DESC").all(day);
@@ -89,7 +96,12 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
  let manualPending;
  const candidates=db.prepare("SELECT j.id FROM jobs j LEFT JOIN scheduled_handoffs h ON h.request_id=j.id WHERE j.phase IN ('verified','sending','receipt_unknown','receipt_sent') ORDER BY CASE WHEN h.request_id IS NULL THEN 0 ELSE 1 END, COALESCE(h.poll_order,0),j.source_ts").all();
  for(const {id}of candidates){
-  const job=state.get(id),bundle=await decodeBundle(job.bytes);
+  const job=state.get(id);
+  // The direct worker validates the original Editor settlement and Git gate
+  // before recording the receipt. A saved Pages proof alone cannot admit it.
+  const direct=job.detail.intake_transport==='t4_direct_publication_v1';
+  if(direct&&job.phase!=='receipt_sent')continue;
+  const bundle=await decodeBundle(job.bytes);
   if(bundle.report.date<c.activation_date)continue;
   requireThat(job.detail.proof?.publication_status==='verified'&&job.detail.proof.bundle_sha256===job.hash&&job.detail.proof.commit===job.detail.commit,'Actual published source required before scheduling');
   const binding=JSON.stringify({request_id:id,report_date:bundle.report.date,report_commit:job.detail.commit,bundle_sha256:job.hash});
@@ -125,6 +137,19 @@ export async function advanceScheduledDelivery(state,config,query=queryScheduled
     if(local.phase==='admission_pending'&&firstNoticeRejected(JSON.parse(local.result),JSON.parse(binding))){
      db.prepare("UPDATE scheduled_handoffs SET phase='awaiting_first_delivery' WHERE request_id=?").run(id);
      return {request_id:id,phase:'awaiting_first_delivery',wecom_status:'not_verified'};
+    }
+    if(direct){
+     // A terminal publication receipt can predate the current Git and
+     // Editor checks. Reconcile existing relay results, but gate fresh writes.
+     if(!validPublisherSource(db,job,job.detail)||!Number.isSafeInteger(job.detail.validation_run_id)||
+      job.detail.validation_run_id<=0)throw directAdmissionBlocked('direct_git_gate_required');
+     if(bundle.report.revision===1){
+      try{requireDirectInitialPublication(db,job);}
+      catch(error){
+       if(!error?.researchControlCode)throw error;
+       throw directAdmissionBlocked('direct_editor_settlement_required');
+      }
+     }
     }
     // Same original bytes and ID only. The receiver transaction makes admission
     // idempotent; it cannot duplicate sends or replace an earlier binding.

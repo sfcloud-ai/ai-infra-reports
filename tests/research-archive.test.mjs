@@ -1,28 +1,40 @@
 // Isolated host storage and native-message fixtures; no live uploads or sends.
 import test from 'node:test';
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,mkdir,writeFile,chmod} from 'node:fs/promises';
 import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {HandoffState,handoffScope} from '../scripts/handoff-state.mjs';
 import {installFence} from '../scripts/producer-admission-fence.mjs';
 import {installSubmission} from '../scripts/slack-submission.mjs';
 import {PublisherInbox} from '../scripts/publisher-inbox.mjs';
 import {SlackHandoff} from '../scripts/slack-handoff.mjs';
 import {handoffTick,validateConfig} from '../scripts/run-handoff.mjs';
-import {digest} from '../scripts/archive.mjs';
+import {advanceHandoff} from '../scripts/handoff-worker.mjs';
+import {encodeBundle,verifyReportPublication} from '../scripts/report-handoff.mjs';
+import {submitDirectReport,directReportStatus,reviseDirectReport} from '../scripts/direct-report-submission.mjs';
+import {digest,readReports} from '../scripts/archive.mjs';
+import {advanceScheduledDelivery} from '../scripts/scheduled-delivery-bridge.mjs';
+import {installScheduledTables} from '../scripts/scheduled-delivery-state.mjs';
 import {stageFile} from '../scripts/slack-stage-cli.mjs';
-import {installResearchArchive,assertResearchArchive,decodeResearchArchive,acceptResearchArchive,advanceResearchArchive,readResearchArchive,verifyStoredHostArchives,ARCHIVE_SCHEMA,ARCHIVE_CHUNK} from '../scripts/research-archive.mjs';
-import {installFixtureAuthority,fixtureNative} from './helpers/repository-authority-fixture.mjs';
-import {SCOPE,DAY} from './helpers/cloud-sender-fixture.mjs';
+import {installResearchArchive,assertResearchArchive,decodeResearchArchive,acceptResearchArchive,advanceResearchArchive,readResearchArchive,selectDirectResearchArchive,receiveDirectResearchArchive,storeResearchArchive,verifyStoredHostArchives,ARCHIVE_SCHEMA,ARCHIVE_CHUNK} from '../scripts/research-archive.mjs';
+import {installFixtureAuthority,fixtureNative,fixtureOwner,fixtureCommand} from './helpers/repository-authority-fixture.mjs';
+import {REQUIRED_RESEARCH_CHECKS} from '../scripts/research-coverage.mjs';
+import {consumeDirectDispatch,executeResearchControl,executeDirectResearchControl,preparePublicationCheck,researchCommandReceipt} from '../scripts/research-control.mjs';
+import {SCOPE,DAY,FILES} from './helpers/cloud-sender-fixture.mjs';
+import {publicationSite} from './helpers/publication-site.mjs';
 
 const id='morning-20261101-r1',now=1793491210000,ts='1793491201.000001',uuid='d1111111-1111-4111-8111-111111111111';
 const fence={generation:'a1111111-1111-4111-8111-111111111111',activation_ts:'1793491200.000000',producer_scope_sha256:'b'.repeat(64),installation:{journal_device:'1',journal_inode:'2',lock_device:'1',lock_inode:'3'}};
 const {transport_profile,notification_destination,...identity}=SCOPE;
 const config={...identity,ready_for_review:false,producer_app_id:1,merger_app_id:2,slack_token_file:'/private/token',producer_key_file:'/private/key',state_dir:'/private/state',durable_intake:{not_before:'1793462400.000000'},producer_fence:fence,scheduled_delivery:{activation_date:DAY,executable:'/usr/bin/python3',args:[]},slack_submission:{activation_ts:fence.activation_ts,first_report_date:DAY,generation:'b1111111-1111-4111-8111-111111111111'},research_archive:{activation_ts:fence.activation_ts,first_report_date:DAY,generation:'c1111111-1111-4111-8111-111111111111'}};
 config.research_control={...config.research_archive,generation:'e1111111-1111-4111-8111-111111111111',protocol:'repository_inputs_v1'};
+const directCutover={first_report_date:DAY,legacy_stopped_at:config.durable_intake.not_before};
 function packet({data=Buffer.from('{"budget":3600}\n'),path='audit/plan.json',command_id=uuid,previous_sha256=null,request_id=id,report_date=DAY}={}){
  return Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id,request_id,report_date,previous_sha256,files:[{path,sha256:digest(data),content_base64:data.toString('base64')}]}));
 }
@@ -374,4 +386,417 @@ test('CD fingerprints exact archive schema and original bytes including unresolv
  }finally{state.close();await rm(dir,{recursive:true,force:true});}
  const schema=spawnSync(python,['-B','-c','import json;from deployment.publisher_cd import RESEARCH_ARCHIVE_SCHEMA;print(json.dumps(RESEARCH_ARCHIVE_SCHEMA))'],{encoding:'utf8'});
  assert.equal(schema.status,0,schema.stderr);assert.deepEqual(JSON.parse(schema.stdout),ARCHIVE_SCHEMA);
+});
+
+
+test('direct archive commits to original ledger and retries without a duplicate after reopening',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'direct-research-')),dbPath=join(dir,'ledger.sqlite');
+ let state=setup(dbPath);
+ const bytes=packet(),hash=digest(bytes),auth={request_id:id,owner_id:fixtureOwner,epoch:1};
+ try{
+  assert.throws(()=>receiveDirectResearchArchive(state.db,config,auth,hash,bytes,now),/direct_archive_not_selected/);
+  assert.equal(selectDirectResearchArchive(state.db,config,auth,now).status,'selected');
+  assert.throws(()=>receiveDirectResearchArchive(state.db,config,auth,'0'.repeat(64),bytes,now),/archive_envelope_mismatch/);
+  assert.throws(()=>receiveDirectResearchArchive(state.db,config,{...auth,epoch:2},hash,bytes,now),/direct_archive_lease/);
+  assert.throws(()=>receiveDirectResearchArchive(state.db,config,auth,hash,bytes,now+900000),/direct_archive_lease/);
+  assert.equal(receiveDirectResearchArchive(state.db,config,auth,hash,bytes,now).already_stored,false);
+  state.close();state=new HandoffState(dbPath,handoffScope(config));
+  const actual=readResearchArchive(state.db,id,query('receipt',hash));
+  assert.deepEqual(actual.stored,{command_id:uuid,transport:'t4_direct_archive_v1',receipt_id:'t4-direct:'+uuid});
+  assert.equal(receiveDirectResearchArchive(state.db,config,auth,hash,bytes,now).already_stored,true);
+  const other=packet({data:Buffer.from('different')});
+  assert.throws(()=>receiveDirectResearchArchive(state.db,config,auth,digest(other),other,now),/archive_command_id_conflict/);
+  assert.deepEqual(state.db.prepare('SELECT hash FROM research_archives').all().map(row=>row.hash),[hash]);
+  const next=packet({command_id:'f1111111-1111-4111-8111-111111111111',previous_sha256:hash}),nextHash=digest(next);
+  const input={archive_sha256:nextHash,permit_id:null,step:'ticket',file_id:null,source_ts:null,bytes:next.length,sha256:nextHash};
+  const command=fixtureCommand(state,config,'reserve',{operations:[{operation_id:'91111111-1111-4111-8111-111111111111',kind:'native',key:'archive:'+nextHash+':ticket',input_sha256:digest(Buffer.from(JSON.stringify(input))),input,max_seconds:0}]});
+  assert.throws(()=>executeResearchControl(state.db,config,command,now),/control_transport_mismatch/);
+  assert.equal(executeDirectResearchControl(state.db,config,command,now).code,'archive_transport_mismatch');
+  assert.throws(()=>storeResearchArchive(state.db,{request_id:id,hash:nextHash,source_ts:ts,file_id:'FOTHER'},next),/archive_transport_mismatch/);
+  assert.equal(receiveDirectResearchArchive(state.db,config,auth,nextHash,next,now).already_stored,false);
+  assert.equal(readResearchArchive(state.db,id,query()).head_sha256,nextHash);
+ }finally{state.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('direct selection cannot take over an edition after a legacy upload reservation',()=>{
+ const state=setup(),bytes=packet();
+ try{
+  fixtureNative(state,config,{hash:digest(bytes),bytes:bytes.length,through:'ticket'});
+  assert.throws(()=>selectDirectResearchArchive(state.db,config,{request_id:id,owner_id:fixtureOwner,epoch:1},now),/direct_archive_legacy_in_use/);
+ }finally{state.close();}
+});
+
+
+test('Linux direct archive CLI locks the existing ledger and resolves a discarded acknowledgement',{skip:process.platform!=='linux'||process.getuid()===0},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'direct-archive-cli-')),dbPath=join(dir,'handoff.sqlite');
+ const configFile=join(dir,'publisher.json'),liveConfig={...config,direct_cutover:directCutover,state_dir:dir};
+ const bytes=packet(),hash=digest(bytes),state=setup(dbPath);
+ let claim,claimId;
+ try{
+  new PublisherInbox(state,config);
+  const row=state.db.prepare('SELECT plan FROM research_control_runs WHERE request_id=?').get(id);
+  // Reuse the exact fixture plan, but exercise a new claim through this process.
+  state.db.prepare('DELETE FROM research_control_runs WHERE request_id=?').run(id);
+  claim=fixtureCommand(state,config,'claim',{plan_base64:Buffer.from(row.plan).toString('base64')});
+  claimId=JSON.parse(claim).command_id;
+ }finally{state.close();}
+ try{
+  await chmod(dbPath,0o600);
+  await writeFile(configFile,JSON.stringify(liveConfig),{mode:0o600});
+  const entry=fileURLToPath(new URL('../scripts/direct-research-archive.mjs',import.meta.url));
+  const cli=(args,input)=>spawnSync(process.execPath,[entry,configFile,...args],{input,encoding:'utf8',timeout:10000});
+  const claimArgs=['control',id,claimId,String(claim.length)];
+  const rejected=Buffer.from(JSON.stringify({...JSON.parse(claim),epoch:1,command_id:'d1111111-1111-4111-8111-111111111111'}));
+  const rejectedId=JSON.parse(rejected).command_id;
+  // A semantically rejected (but valid) initial claim is still independently readable.
+  const bad=cli(['control',id,rejectedId,String(rejected.length)],rejected);
+  assert.equal(bad.status,0,bad.stdout+bad.stderr);
+  assert.equal(JSON.parse(bad.stdout).status,'rejected');
+  const rejectedRead=cli(['command-receipt',id,uuid,rejectedId]);
+  assert.equal(rejectedRead.status,0,rejectedRead.stdout+rejectedRead.stderr);
+  assert.equal(JSON.parse(rejectedRead.stdout).original_result.status,'rejected');
+  const claimed=cli(claimArgs,claim);
+  assert.equal(claimed.status,0,claimed.stdout+claimed.stderr);
+  assert.equal(JSON.parse(claimed.stdout).status,'claimed');
+  const receipt=cli(['command-receipt',id,uuid,claimId]);
+  assert.equal(receipt.status,0,receipt.stdout+receipt.stderr);
+  assert.equal(JSON.parse(receipt.stdout).original_hash,digest(claim));
+  assert.equal(JSON.parse(receipt.stdout).original_result.status,'claimed');
+  const replayed=JSON.parse(cli(claimArgs,claim).stdout);
+  assert.equal(replayed.replayed,true);assert.equal(replayed.dispatch_granted,false);
+  const truncated=cli(['put',id,fixtureOwner,'1',hash,String(bytes.length)],bytes.subarray(0,-1));
+  assert.equal(truncated.status,1);assert.equal(JSON.parse(truncated.stdout).code,'archive_body_length');
+  const put=cli(['put',id,fixtureOwner,'1',hash,String(bytes.length)],bytes);
+  assert.equal(put.status,0,put.stderr); // Deliberately do not use this receipt.
+  const check=cli(['receipt',id,uuid,hash]);
+  assert.equal(check.status,0,check.stdout+check.stderr);
+  assert.equal(JSON.parse(check.stdout).stored.receipt_id,'t4-direct:'+uuid);
+  const retry=cli(['put',id,fixtureOwner,'1',hash,String(bytes.length)],bytes);
+  assert.equal(JSON.parse(retry.stdout).already_stored,true);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+
+for(const scenario of ['admission','wrong grant','wrong request member','legacy receipt'])test(
+ scenario==='admission'?'direct publication admits only the existing permitted bytes and records Pages proof locally':
+ scenario==='legacy receipt'?'direct publication reconciles an older receipt without allowing fresh unverified delivery':
+ `direct publication refuses a rehashed review with ${scenario}`,async()=>{
+ const badReview=['wrong grant','wrong request member'].includes(scenario)?scenario:null;
+ const dir=await mkdtemp(join(tmpdir(),'direct-publication-cli-')), dbPath=join(dir,'handoff.sqlite');
+ const state=setup(dbPath),db=state.db,auth={request_id:id,owner_id:fixtureOwner,epoch:1};
+ try{
+  new PublisherInbox(state,config);
+  selectDirectResearchArchive(db,config,auth,now);
+  const files=new Map([...FILES].map(([name,bytes])=>[name.replace('/r1/','/'),bytes]));
+  const reportPath=[...files.keys()].find(name=>name.endsWith('/report.json'));
+  const report=JSON.parse(files.get(reportPath));
+  files.set(reportPath,Buffer.from(JSON.stringify(report)));
+  const bundle=await encodeBundle(files,id,'a'.repeat(40),'b'.repeat(40));
+  const hash=digest(bundle),plan=JSON.parse(Buffer.from(db.prepare('SELECT plan FROM research_control_runs WHERE request_id=?').get(id).plan));
+  const editor=randomUUID(), input_hash='c'.repeat(64), descriptor=b=>({sha256:digest(b),bytes:b.length});
+  const reserve=fixtureCommand(state,config,'reserve',{operations:[{kind:'model',key:'editor',operation_id:editor,input:null,input_sha256:input_hash,max_seconds:90}]});
+  const reserveCmd=JSON.parse(reserve), grant=executeDirectResearchControl(db,config,reserve,now);
+  assert.equal(grant.status,'committed',grant.code);
+  consumeDirectDispatch(db,config,{id,command_id:reserveCmd.command_id,operation_id:editor,
+   receipt_hash:researchCommandReceipt(db,id,reserveCmd.command_id).original_grant_receipt_sha256},now+1);
+  const draft=files.get(reportPath),draftHash=digest(draft);
+  const members=[...files].map(([publication_path,raw])=>({publication_path,...descriptor(raw)}));
+  const reviewRequest=Buffer.from(JSON.stringify({stage:'editor',review_type:'in_stage_independent_fact_check',
+   request_id:id,operation_id:editor,bundle:descriptor(bundle),draft:descriptor(draft),
+   files:badReview==='wrong request member'?members.map((f,index)=>index===0?{...f,sha256:'0'.repeat(64)}:f):members}));
+  const signoff=Buffer.from(JSON.stringify({type:'in_stage_independent_fact_check',decision:'facts_approved',request_id:id,editor_operation_id:editor,
+   editor_grant:{epoch:grant.run.epoch,grant_revision:grant.run.revision,
+    grant_command_id:badReview==='wrong grant'?randomUUID():reserveCmd.command_id,input_sha256:input_hash},
+   signed_at:new Date(now+1).toISOString(),
+   exact_candidate:{'ai-brief-bundle.json':descriptor(bundle),'editor-review-request.json':descriptor(reviewRequest),'draft.json':descriptor(draft)},
+   publication_members:members}));
+  const stage=Buffer.from(JSON.stringify({stage:'editor',stage_status:'ok',status:'ok',dispatch_started:true,request_id:id,operation_id:editor,elapsed_seconds:1,reserved_seconds:90,
+   started_at:new Date(now).toISOString(),finished_at:new Date(now+2).toISOString(),
+   input_sha256:input_hash,epoch:grant.run.epoch,revision:grant.run.revision,grant_command_id:reserveCmd.command_id,
+   bundle_sha256:hash,draft_sha256:draftHash,output_sha256:draftHash,
+   independent_fact_check:descriptor(signoff)}));
+  let lastArchive=null;
+  const save=(items)=>{
+   const [path,data]=items[0];
+   const original=JSON.parse(packet({data,path,command_id:randomUUID(),previous_sha256:lastArchive}));
+   original.files.push(...items.slice(1).map(([path,bytes])=>({path,sha256:digest(bytes),content_base64:bytes.toString('base64')})));
+   const archive=Buffer.from(JSON.stringify(original)),archiveHash=digest(archive);
+   assert.equal(receiveDirectResearchArchive(db,config,auth,archiveHash,archive,now).hash,archiveHash);
+   lastArchive=archiveHash;
+   return archiveHash;
+  };
+  const editorArchive=save([['stage-result.json',stage],['ai-brief-bundle.json',bundle],['checks/independent-fact-review.json',signoff],
+   ['draft.json',draft],['editor-review-request.json',reviewRequest]]
+   .map(([path,bytes])=>['editor/'+editor+'/'+path,bytes]));
+  const settled=executeDirectResearchControl(db,config,fixtureCommand(state,config,'settle',{operation_id:editor,outcome:'acknowledged',elapsed_seconds:1,
+   file_sha256:digest(stage),archive_sha256:editorArchive,native_result:null}),now+2);
+  assert.equal(settled.status,'committed',settled.code);
+  const auditFor=(bundleSha,draft)=>Buffer.from(JSON.stringify({schema_version:'1.3',date:DAY,audit_valid:true,blockers:[],readiness:'ready',
+   editor_publication:{result_sha256:digest(stage),bundle_sha256:bundleSha,signoff_sha256:digest(signoff)},
+   delivery_allowed:false,coverage_contract:'daily_required_v1',required_checks:[...REQUIRED_RESEARCH_CHECKS],
+   coverage_checked:[...REQUIRED_RESEARCH_CHECKS],coverage_incomplete:[],coverage_unchecked:[],selected_count:1,budget_unknown:true,
+   inputs:{prompt_commit:plan.prompt_commit_sha,history_commit:plan.reports_commit_sha,
+    prompt_hashes:Object.fromEntries(Object.entries(plan.files).filter(([name])=>name.startsWith('ai_brief/')).map(([name,digest])=>[name.split('/').at(-1),digest])),
+    history_sha256:plan.files['reports/index.json'],draft_sha256:digest(draft)},
+   limits:{source_attempts:2,model_attempts:1,operation_seconds:180,run_seconds:3600}}));
+  const permitFor=async(bytes,draft=files.get(reportPath),signed=true)=>{
+   const summary=JSON.parse(auditFor(digest(bytes),draft));
+   if(!signed)delete summary.editor_publication;
+   const audit=Buffer.from(JSON.stringify(summary)),archive_sha256=save([['bundle.json',bytes],['audit.json',audit]]);
+   const permitBytes=fixtureCommand(state,config,'permit',{archive_sha256,bundle_sha256:digest(bytes),audit_sha256:digest(audit)});
+   return executeDirectResearchControl(db,config,permitBytes,now,{publicationCheck:await preparePublicationCheck(db,permitBytes)});
+  };
+  if(badReview){
+   assert.equal((await permitFor(bundle)).code,'publication_editor_signoff_binding');
+   assert.equal(db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id).permit,null);
+   assert.equal(state.get(id),null);
+   return;
+  }
+  const prefix=reportPath.slice(0,-'report.json'.length);
+  const article=report.articles[0].id;
+  const poster=report.poster;
+  const posterMetadata=await sharp(files.get(prefix+poster)).metadata();
+  const replacement=sharp({create:{width:posterMetadata.width,height:posterMetadata.height,channels:3,background:'#6d28d9'}});
+  const newPoster=await (poster.endsWith('.png')?replacement.png():replacement.jpeg()).toBuffer();
+  const alternatives=[
+   ['articles/'+article+'.md',Buffer.concat([files.get(prefix+'articles/'+article+'.md'),Buffer.from('\nAltered article.\n')]),
+    draft=>draft.articles.find(item=>item.id===article)],
+   [poster,newPoster,draft=>draft.images.find(item=>item.path===poster)],
+  ];
+  for(const [name,bytes,entry] of alternatives){
+   // The altered version passes ordinary bundle validation, including raster
+   // decoding. A self-consistent audit claim must still match the settled Editor.
+   const alternative=new Map(files),draft=structuredClone(report);
+   entry(draft).sha256=digest(bytes);
+   const draftBytes=Buffer.from(JSON.stringify(draft));
+   alternative.set(prefix+name,bytes);
+   alternative.set(reportPath,draftBytes);
+   const tampered=await encodeBundle(alternative,id,'a'.repeat(40),'b'.repeat(40));
+   assert.equal((await permitFor(tampered,draftBytes)).code,'publication_editor_signoff_binding');
+   assert.equal(db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id).permit,null);
+   assert.equal(state.get(id),null);
+  }
+  const inspect=async(_config,request)=>{
+   assert.deepEqual(request,{action:'inspect',request_id:id,report_date:DAY});
+   return {complete:true,observed_at:now,read_context:{scheduler_scope_sha256:'d'.repeat(64)},scheduler:null,scheduler_day_claim:null};
+  };
+  await assert.rejects(submitDirectReport(db,config,{id,owner:fixtureOwner,epoch:1,permitId:uuid},inspect,()=>now),/matching original permit/);
+  assert.equal((await permitFor(bundle,files.get(reportPath),false)).code,'publication_editor_signoff_binding');
+  const permitResult=await permitFor(bundle);
+  assert.equal(permitResult.status,'committed',permitResult.code);
+  const args={id,owner:fixtureOwner,epoch:1,permitId:permitResult.run.permit.permit_id};
+  for(const outcome of ['absent','branch_only','blocked']){
+   await assert.rejects(submitDirectReport(db,config,args,()=>assert.fail('no prior outbound call'),()=>now,async()=>({outcome})),/through the Git gate/);
+   assert.equal(state.get(id),null);
+  }
+  const checked={outcome:'published',sha:'9'.repeat(40),url:'https://github.com/sfcloud-ai/ai-infra-reports/pull/42',reused:true,validation_run_id:101};
+  await assert.rejects(submitDirectReport(db,config,args,()=>assert.fail('no outbound write'),()=>now,
+   async()=>({...checked,validation_run_id:undefined})),/through the Git gate/);
+  assert.equal(state.get(id),null);
+  const admit=await submitDirectReport(db,config,args,inspect,()=>now,async(items,base,_identity,options)=>{
+   assert.deepEqual(items,files);assert.equal(base,'a'.repeat(40));
+   assert.equal(options.admittedReportSha256,draftHash);return checked;
+  });
+  assert.equal(admit.phase,'pr_open');
+  if(process.platform==='linux'&&process.getuid()>0){
+   const liveConfig=join(dir,'publisher.json'),queryCode="process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({complete:true,observed_at:Date.now(),read_context:{scheduler_scope_sha256:'d'.repeat(64)},scheduler:null,scheduler_day_claim:null})))";
+   const scheduler={...config.scheduled_delivery,executable:process.execPath,args:['-e',queryCode]};
+   db.prepare('UPDATE research_control_runs SET lease_until=? WHERE request_id=?').run(Date.now()+120000,id);
+   await chmod(dbPath,0o600);
+   await writeFile(liveConfig,JSON.stringify({...config,direct_cutover:directCutover,state_dir:dir,scheduled_delivery:scheduler}),{mode:0o600});
+   const main=fileURLToPath(new URL('../scripts/direct-research-archive.mjs',import.meta.url));
+   const call=spawnSync(process.execPath,[main,liveConfig,'submit',id,args.owner,String(args.epoch),args.permitId],{encoding:'utf8',timeout:15000});
+   assert.equal(call.status,0,call.stdout+call.stderr);
+   assert.equal(JSON.parse(call.stdout).already_admitted,true);
+   // An already populated ledger makes the isolated direct day reader await bundle decoding.
+   const nextDay=spawnSync(process.execPath,[main,liveConfig,'day','morning-20261102-r1',uuid],{encoding:'utf8',timeout:15000});
+   assert.equal(nextDay.status,0,nextDay.stdout+nextDay.stderr);
+   const result=JSON.parse(nextDay.stdout);
+   assert.equal(result.complete,true);
+   assert.equal(result.state,'empty');
+  }
+  assert.equal(admit.already_admitted,false);
+  assert.deepEqual(state.get(id).bytes,bundle);
+  assert.equal((await submitDirectReport(db,config,args,()=>assert.fail('Already admitted'),()=>now)).already_admitted,true);
+  const commit='8'.repeat(40);
+  const permit=permitResult.run.permit;
+  const badOldAudit=auditFor(digest(bundle),files.get(reportPath));
+  const oldAudit=JSON.parse(badOldAudit);
+  delete oldAudit.editor_publication;
+  const oldAuditBytes=Buffer.from(JSON.stringify(oldAudit));
+  const oldArchive=save([['bundle.json',bundle],['audit.json',oldAuditBytes]]);
+  const setPermit=value=>db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run(JSON.stringify(value),id);
+  setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+  await assert.rejects(advanceHandoff(state,id,{
+   readPR:()=>assert.fail('An obsolete permit cannot query PR or release delivery'),
+  },DAY),/publication_editor_signoff_binding/);
+  assert.equal(state.get(id).phase,'pr_open');
+  setPermit(permit);
+  const admitted=state.get(id);
+  assert.equal(state.move(id,'pr_open','received',{...admitted.detail,validation_run_id:undefined}),true);
+  await assert.rejects(advanceHandoff(state,id,{
+   reconcileProposal:async(_files,_base,{requireGitGate})=>{assert.equal(requireGitGate,true);return {outcome:'absent'};},
+   propose:()=>assert.fail('A recovered direct job must never publish Git'),
+  },DAY),/through the Git gate/);
+  assert.equal(state.get(id).phase,'received');
+  await advanceHandoff(state,id,{reconcileProposal:async()=>checked},DAY);
+  assert.equal(state.move(id,'pr_open','merged',{...state.get(id).detail,commit}),true);
+  await assert.rejects(advanceHandoff(state,id,{verify:async()=>({
+   publication_status:'verified',commit,bundle_sha256:'0'.repeat(64),
+  })},DAY),/Publication proof mismatch/);
+  assert.equal(state.get(id).phase,'merged');
+  const site=publicationSite({files,slug:DAY+'/r1',sourceCommit:commit,stable:true});
+  const io={verify:async(merged,candidate)=>verifyReportPublication(merged,candidate,site.fetcher),
+   receipt:()=>assert.fail('Direct publication must not post a Slack receipt'),now:()=>now};
+  await advanceHandoff(state,id,io,DAY);
+  assert.equal(state.get(id).phase,'verified');
+  setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+  await assert.rejects(advanceHandoff(state,id,io,DAY),/publication_editor_signoff_binding/);
+  assert.deepEqual(await advanceScheduledDelivery(state,config,()=>assert.fail('Unconfirmed direct job cannot reach the scheduler')),{phase:'idle'});
+  assert.equal(state.db.prepare('SELECT count(*) n FROM scheduled_handoffs').get().n,0);
+  setPermit(permit);
+  await advanceHandoff(state,id,io,DAY);
+  const status=directReportStatus(db,id);
+  assert.equal(status.phase,'receipt_sent');
+  assert.equal(status.delivery_phase,null); // Pages is not WeCom delivery.
+  assert.equal(status.report_commit,commit);
+  assert.equal(status.proof.poster_sha256,digest(files.get(prefix+poster)));
+  assert.equal(status.proof.bundle_sha256,hash);
+  const finalJob=state.get(id);
+  assert.equal(state.move(id,'receipt_sent','receipt_sent',{...finalJob.detail,publication_base_sha:'7'.repeat(40)}),true);
+  assert.equal(directReportStatus(db,id).publication_base_sha,'7'.repeat(40));
+  const delivery={request_id:id,report_date:DAY,report_commit:commit,bundle_sha256:hash,
+   status:'sent',phase:'complete',parts_total:2,parts_sent:2,images:[{file_id:'scheduled-poster',status:'sent',error:null}]};
+  if(scenario==='legacy receipt'){
+   const saved=state.get(id);
+   const calls=[];
+   const onlyStatus=async(_config,request)=>{
+    calls.push(request.action);
+    assert.deepEqual(request,{action:'status',request_id:id});return {status:'not_found'};
+   };
+   assert.equal(state.move(id,'receipt_sent','receipt_sent',{...saved.detail,validation_run_id:undefined}),true);
+   const gitBlocked=await advanceScheduledDelivery(state,config,onlyStatus);
+   assert.equal(gitBlocked.phase,'reconcile_pending');
+   assert.deepEqual(gitBlocked.diagnostic,{stage:'scheduled_delivery',code:'direct_git_gate_required',outcome:'not_started',retryable:false});
+   assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,gitBlocked.diagnostic);
+   assert.equal(state.move(id,'receipt_sent','receipt_sent',saved.detail),true);
+   db.exec('ALTER TABLE research_control_ops RENAME TO unavailable_control_ops');
+   try{
+    const unavailable=await advanceScheduledDelivery(state,config,onlyStatus);
+    assert.equal(unavailable.phase,'reconcile_pending');
+    assert.deepEqual(unavailable.diagnostic,{stage:'scheduled_delivery',code:'ERR_SQLITE_ERROR',outcome:'unknown',retryable:false,sqlite_errcode:1});
+    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,unavailable.diagnostic);
+   }finally{db.exec('ALTER TABLE unavailable_control_ops RENAME TO research_control_ops');}
+   const assertEditorBlocked=async()=>{
+    const result=await advanceScheduledDelivery(state,config,onlyStatus);
+    assert.equal(result.phase,'reconcile_pending');
+    assert.deepEqual(result.diagnostic,{stage:'scheduled_delivery',code:'direct_editor_settlement_required',outcome:'not_started',retryable:false});
+    assert.deepEqual(directReportStatus(db,id).delivery.diagnostic,result.diagnostic);
+   };
+   db.prepare('UPDATE research_control_runs SET permit=? WHERE request_id=?').run('{"permit_id":',id);
+   await assertEditorBlocked();
+   for(const [field,value] of [['archive_sha256',undefined],['archive_sha256',false],['archive_sha256',42],
+    ['archive_sha256',{sha256:editorArchive}],['archive_sha256','not-an-address'],['audit_sha256',null]]){
+    setPermit({...permit,[field]:value});
+    await assertEditorBlocked();
+   }
+   setPermit(permit);
+   const writeArchive=db.prepare('UPDATE research_archives SET bytes=? WHERE request_id=? AND hash=?');
+   const originalArchive=db.prepare('SELECT bytes FROM research_archives WHERE request_id=? AND hash=?').get(id,editorArchive).bytes;
+   const corrupted=JSON.parse(Buffer.from(originalArchive));
+   corrupted.files[0].content_base64=Buffer.from('Changed Editor stage result').toString('base64');
+   writeArchive.run(Buffer.from(JSON.stringify(corrupted)),id,editorArchive);
+   await assertEditorBlocked();
+   writeArchive.run(Buffer.concat([Buffer.from(originalArchive),Buffer.from('\n')]),id,editorArchive);
+   await assertEditorBlocked();
+   writeArchive.run(originalArchive,id,editorArchive);
+   setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
+   await assertEditorBlocked();
+   assert.deepEqual(calls,Array(12).fill('status'));
+   assert.equal(state.db.prepare('SELECT phase FROM scheduled_handoffs WHERE request_id=?').get(id).phase,'new');
+   const alreadyDelivered=await advanceScheduledDelivery(state,config,async(_config,request)=>{
+    assert.deepEqual(request,{action:'status',request_id:id});return delivery;
+   });
+   assert.equal(alreadyDelivered.phase,'complete');
+   assert.equal(directReportStatus(db,id).delivery.parts_sent,2);
+   return;
+  }
+  let checks=0;
+  await handoffTick(state,{...config,direct_cutover:directCutover},null,{scheduleQuery:async(_config,request)=>{
+   checks++;
+   if(checks===1){
+    assert.deepEqual(request,{action:'status',request_id:id});return {status:'not_found'};
+   }
+   assert.deepEqual(request,{action:'admit',request_id:id,report_commit:commit,bundle_base64:bundle.toString('base64')});
+   return delivery;
+  },now:()=>now});
+  assert.equal(checks,2);
+  assert.equal(directReportStatus(db,id).delivery_phase,'complete');
+  assert.equal(directReportStatus(db,id).delivery.parts_sent,2);
+ }finally{state.close();await rm(dir,{recursive:true,force:true});}
+});
+
+
+test('direct correction carries the verified original receipt without replaying its delivery',async()=>{
+ const state=setup(),db=state.db;
+ const day='2026-12-03',id='morning-20261203-r1',now=Date.parse(day+'T09:00:00+08:00');
+ try{
+  db.exec('CREATE TABLE research_direct_archive_runs(request_id TEXT PRIMARY KEY NOT NULL)');
+  db.prepare('INSERT INTO research_direct_archive_runs VALUES (?)').run(id);
+  const files=new Map([...await readReports('.')].filter(([name])=>name.startsWith('reports/'+day+'/')));
+  assert.ok(files.size>6);
+  const reportPath=[...files.keys()].find(name=>name.endsWith('/report.json'));
+  const report=JSON.parse(files.get(reportPath));
+  report.schema_version='1.0';
+  delete report.page_delivery;delete report.revision_notice;
+  files.set(reportPath,Buffer.from(JSON.stringify(report)));
+  const main='a'.repeat(40),prompt='b'.repeat(40),merge='c'.repeat(40);
+  const previousBytes=await encodeBundle(files,id,main,prompt),previousHash=digest(previousBytes);
+  const proof={publication_status:'verified',commit:merge,bundle_sha256:previousHash};
+  db.prepare("INSERT INTO jobs VALUES(?,?,?,?,'receipt_sent',?)").run(id,previousHash,'t4-direct-submit:'+uuid,previousBytes,
+   JSON.stringify({intake_transport:'t4_direct_publication_v1',permit_id:uuid,commit:merge,proof}));
+  installScheduledTables(db,['scheduled_handoffs','scheduled_bridge_scope']);
+  const binding={request_id:id,report_date:day,report_commit:merge,bundle_sha256:previousHash};
+  const first={...binding,status:'sent',phase:'complete',parts_total:2,parts_sent:2,
+   images:[{file_id:'scheduled-poster',status:'sent',error:null}]};
+  db.prepare('INSERT INTO scheduled_handoffs VALUES(?,?,?,?,0)').run(id,JSON.stringify(binding),'complete',
+   JSON.stringify({...first,parts_sent:1}));
+  const update=id.replace(/r1$/,'r2');
+  Object.assign(report,{schema_version:'1.1',revision:2,revision_notice:{kind:'correction',summary:'Corrects the source attribution'}});
+  files.set(reportPath,Buffer.from(JSON.stringify(report)));
+  const bytes=await encodeBundle(files,update,main,prompt),input={id:update,commandId:uuid,hash:digest(bytes),previousHash};
+  const revise=(args=input,clock=()=>now,lookup=async()=>({outcome:'published',sha:'9'.repeat(40),url:'https://github.com/sfcloud-ai/ai-infra-reports/pull/43',reused:true,validation_run_id:102}))=>reviseDirectReport(db,config,args,bytes,clock,lookup);
+  await assert.rejects(revise(),/predecessor delivery not complete/);
+  assert.equal(directReportStatus(db,update).status,'not_found');
+  db.prepare('UPDATE scheduled_handoffs SET result=? WHERE request_id=?').run(JSON.stringify(first),id);
+  await assert.rejects(revise({...input,previousHash:'0'.repeat(64)}),/Previous publication receipt/);
+  await assert.rejects(revise(input,()=>now+86400000),/current day/);
+  await assert.rejects(revise(input,()=>now,async()=>({outcome:'absent'})),/through the Git gate/);
+  assert.equal(state.get(update),null);
+  const admitted=await revise();assert.equal(admitted.already_admitted,false);
+  assert.equal((await revise()).already_admitted,true);
+  await assert.rejects(revise({...input,commandId:fixtureOwner}),/conflicts/);
+  const correctedProof={publication_status:'verified',commit:merge,bundle_sha256:input.hash};
+  const admittedJob=state.get(update);
+  state.move(update,'pr_open','verified',{...admittedJob.detail,commit:merge,proof:correctedProof});
+  await advanceHandoff(state,update,{verify:async()=>correctedProof,receipt:async()=>assert.fail('No Slack receipt')},day);
+  assert.equal(directReportStatus(db,update).phase,'receipt_sent');
+  const second={...binding,request_id:update,bundle_sha256:input.hash,report_revision:2,
+   delivery_kind:'revision_update',status:'sent',phase:'complete',parts_total:1,parts_sent:1,images:[]};
+  let admits=0;
+  const query=async(_config,request)=>{
+   assert.equal(request.request_id,update,'Must never re-admit the original');
+   if(request.action==='status')return admits===0?{status:'not_found'}:second;
+   assert.equal(request.action,'admit');
+   assert.deepEqual(Buffer.from(request.bundle_base64,'base64'),bytes);
+   admits++;
+   throw Error('Simulated reply loss after the receiver accepted');
+  };
+  assert.equal((await advanceScheduledDelivery(state,config,query)).phase,'reconcile_pending');
+  assert.equal((await advanceScheduledDelivery(state,config,query)).phase,'complete');
+  assert.equal(admits,1);
+  assert.deepEqual(directReportStatus(db,update).delivery,second);
+  assert.deepEqual(directReportStatus(db,id).delivery,first);
+  assert.equal(db.prepare('SELECT count(*) n FROM jobs').get().n,2);
+ }finally{state.close();}
 });

@@ -21,6 +21,7 @@ function incomingFiles(bundle,expectedBase) {
  const route=PREFIX+"/pulls?state=all&head="+encodeURIComponent(REPOSITORY.split("/")[0]+":"+branch)+"&base=main&per_page=100";
  return {incoming,branch,route,expectedBase};
 }
+export function publicationBranch(bundle,expectedBase){return incomingFiles(bundle,expectedBase).branch;}
 async function prepare(api,bundle,expectedBase,options) {
  const plan=incomingFiles(bundle,expectedBase);
  let base;
@@ -57,13 +58,15 @@ async function pulls(api,plan) {
  return found;
 }
 // Only repository reads, including when main moved or a merged branch vanished.
-export async function reconcileProposal(api,bundle,expectedBase,{admittedReportSha256}={}) {
+export async function reconcileProposal(api,bundle,expectedBase,{admittedReportSha256,requireCurrentBase=false}={}) {
  let plan,stage="reconcile_prepare";
  try {
   plan=await prepare(api,bundle,expectedBase,{admittedReportSha256});
   stage="reconcile_ref";const ref=await api.request("GET",PREFIX+"/git/ref/heads/"+plan.branch);
   stage="reconcile_pulls";const found=await pulls(api,plan);
   if(found.length){
+   if(requireCurrentBase&&found[0].state==='open'&&found[0].base?.sha!==expectedBase)
+    return {outcome:'blocked',branch:plan.branch,reason:'main_moved'};
    stage="reconcile_commit";const sha=await exactCommit(api,plan,found[0].head?.sha);
    if(ref&&ref.object?.sha!==sha)throw invalid("Existing branch and PR differ","identity_conflict");
    return {outcome:"published",branch:plan.branch,...exactPR(found[0],plan,sha)};
@@ -77,6 +80,50 @@ export async function reconcileProposal(api,bundle,expectedBase,{admittedReportS
   if(["identity_conflict","pr_closed","published_path","validation"].includes(error?.diagnostic?.code))return {outcome:"blocked",...(plan?{branch:plan.branch}:{}),reason:error.diagnostic.code};
   throw failure(error,stage,false);
  }
+}
+// Mirror the ordinary validate workflow used by the existing Git publication
+// gate, using authenticated repository facts rather than a local gate summary.
+export async function reconcileGatedProposal(api,bundle,expectedBase,options){
+ const proposal=await reconcileProposal(api,bundle,expectedBase,{...options,requireCurrentBase:true});
+ if(proposal.outcome!=='published')return proposal;
+ const number=Number(PR_URL.exec(proposal.url)[1]), workflowPath='.github/workflows/validate.yml';
+ const workflow=await api.request('GET',PREFIX+'/actions/workflows/validate.yml');
+ if(workflow?.path!==workflowPath||!Number.isSafeInteger(workflow.id)||workflow.id<=0)
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ const {workflow_runs:runs}=await api.request('GET',PREFIX+'/actions/workflows/'+workflow.id+
+  '/runs?head_sha='+proposal.sha+'&event=pull_request&per_page=100',undefined,{requireSinglePage:true})??{};
+ const repositoryURL='https://api.github.com'+PREFIX;
+ const matching=Array.isArray(runs)?runs.filter(run=>Number.isSafeInteger(run.id)&&run.id>0&&
+  run.workflow_id===workflow.id&&run.path===workflowPath&&run.event==='pull_request'&&run.head_sha===proposal.sha&&
+  run.head_branch===proposal.branch&&run.head_repository?.full_name===REPOSITORY):[];
+ const latest=matching.sort((a,b)=>b.id-a.id)[0];
+ if(latest?.status!=='completed'||latest.conclusion!=='success'||!Array.isArray(latest.pull_requests))
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ const [associatedPR]=latest.pull_requests;
+ const associated=latest.pull_requests.length===1&&associatedPR?.number===number&&
+  associatedPR.head?.sha===proposal.sha&&associatedPR.base?.sha===expectedBase&&
+  associatedPR.head.repo?.url===repositoryURL&&associatedPR.base.repo?.url===repositoryURL;
+ // GitHub can drop the run's PR association after merging. As in the merge
+ // workflow's read-only recovery, require a single commit-associated PR.
+ if(!associated){
+  if(!proposal.merged||latest.pull_requests.length||!Number.isSafeInteger(latest.check_suite_id)||latest.check_suite_id<=0)
+   return {outcome:'blocked',reason:'ordinary_ci'};
+  const linked=await api.request('GET',PREFIX+'/commits/'+proposal.sha+'/pulls?per_page=100',undefined,{requireSinglePage:true});
+  const pr=Array.isArray(linked)&&linked.length===1?linked[0]:null;
+  if(pr?.number!==number||pr.state!=='closed'||!pr.merged_at||pr.head?.sha!==proposal.sha||pr.head.ref!==proposal.branch||
+     pr.head.repo?.full_name!==REPOSITORY||pr.base?.sha!==expectedBase||pr.base.ref!=='main'||pr.base.repo?.full_name!==REPOSITORY)
+   return {outcome:'blocked',reason:'ordinary_ci'};
+  const suite=await api.request('GET',PREFIX+'/check-suites/'+latest.check_suite_id);
+  if(suite?.id!==latest.check_suite_id||suite.app?.slug!=='github-actions'||suite.head_sha!==proposal.sha||
+     suite.head_branch!==proposal.branch||suite.status!=='completed'||suite.conclusion!=='success')
+   return {outcome:'blocked',reason:'ordinary_ci'};
+ }
+ const {jobs}=await api.request('GET',PREFIX+'/actions/runs/'+latest.id+'/jobs?per_page=100',
+  undefined,{requireSinglePage:true})??{};
+ const checks=Array.isArray(jobs)?jobs.filter(job=>job.name==='validate'):[];
+ if(checks.length!==1||checks[0].status!=='completed'||checks[0].conclusion!=='success')
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ return {...proposal,validation_run_id:latest.id};
 }
 export async function propose(api,bundle,expectedBase,{ready=false,admittedReportSha256}={}) {
  let stage="proposal_validation",uncertain=false;

@@ -73,6 +73,16 @@ class ControlTests(unittest.TestCase):
         self.run_candidate(lambda *args: self.result('deferred'))
         self.assertFalse((self.root / 'control-pending.json').exists())
 
+    def test_late_preparation_preserves_the_installed_controller_without_calling_child(self):
+        result = control.execute(self.root, prepare=lambda *args: self.new,
+                                 call=lambda *args: self.fail('late preparation must not call child'),
+                                 observe=lambda *args: dict(self.evidence),
+                                 read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}},
+                                 preparation_deadline=1200, clock=lambda: 1201)
+        self.assertEqual(json.loads(result.stdout)['reason'], 'insufficient_control_window')
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+
     def test_known_failure_or_application_rollback_blocks_the_same_candidate(self):
         for status, code in [('blocked', 1), ('rolled_back', 0)]:
             with self.subTest(status=status):
@@ -127,7 +137,7 @@ class ControlTests(unittest.TestCase):
         unit.write_text('fixed unit')
         publisher_path.write_text('configuration one')
         config_path.write_text(json.dumps({'unit':str(unit),'publisher_config':str(publisher_path),
-            'state':str(self.root),'base':str(self.root)}))
+            'state':str(self.root),'base':str(self.root),'control':str(self.root)}))
         (self.root / 'active.json').write_text(json.dumps({'commit':self.before}))
         (self.root / 'health.json').write_text(json.dumps({'healthy':True,'commit':self.before,
             'checked_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'successful_checks':2}))
@@ -137,6 +147,8 @@ class ControlTests(unittest.TestCase):
             before = control.application(self.root)
             publisher_path.write_text('configuration two')
             after = control.application(self.root)
+            with self.assertRaisesRegex(ValueError, 'configured_control_directory_changed'):
+                control.application(self.root / 'old-default')
         self.assertEqual(before['config_sha256'], after['config_sha256'])
         self.assertNotEqual(before['publisher_config_sha256'], after['publisher_config_sha256'])
 
@@ -156,6 +168,51 @@ class ControlTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'requires_reconciliation'):
                     self.run_candidate(call)
                 self.assertTrue((self.root / 'control-pending.json').exists())
+
+    def test_predeployment_ledger_block_can_revalidate_without_healthy_worker(self):
+        marker = self.root / 'active-ledger-blocked.json'
+        def observe(root, *, require_health=True):
+            if require_health and marker.exists():
+                raise ValueError('application_not_healthy')
+            return dict(self.evidence)
+        def call(*args):
+            control.save(marker, {'commit': self.before, 'checker_commit': self.target, 'ledger_revalidation_version': 1})
+            return self.result('blocked', 1)
+        kwargs = dict(prepare=lambda *args: self.new, observe=observe,
+                      read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}},
+                      blocked=lambda root: marker.exists())
+        result = control.execute(self.root, call=call, **kwargs)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+        self.assertFalse((self.root / 'control-blocked.json').exists())
+        repaired = []
+        def repair(directory):
+            repaired.append(directory.name)
+            marker.unlink()
+            return self.result('deferred')
+        control.execute(self.root, call=lambda *args: self.fail('must revalidate first'),
+                        repair=repair, **kwargs)
+        self.assertEqual(repaired, [self.target])
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        def changed_application(*args):
+            self.evidence['publisher_config_sha256'] = 'different'
+            return call(*args)
+        with self.assertRaisesRegex(ValueError, 'requires_reconciliation'):
+            control.execute(self.root, call=changed_application, **kwargs)
+        self.assertTrue((self.root / 'control-pending.json').exists())
+
+    def test_ledger_repair_rejects_changed_checker_without_running_it(self):
+        last = self.root / 'control-last-operation.json'
+        control.save(last, {'before': self.old, 'after': self.new,
+                            'phase': 'active_ledger_blocked_original_retained'})
+        control.save(self.root / 'active-ledger-blocked.json',
+                     {'commit': self.before, 'checker_commit': self.target, 'ledger_revalidation_version': 1})
+        (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'file_changed'):
+            control.execute(self.root, blocked=lambda root: True,
+                            repair=lambda directory: self.fail('modified checker executed'))
+        self.assertEqual(control.current_record(self.root)[0], self.old)
 
     def test_modified_controller_is_rejected_before_intent_or_execution(self):
         (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
@@ -192,11 +249,44 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             control.source_tree(self.target, read)
 
+    def test_legacy_ledger_block_cannot_invoke_an_older_revalidator(self):
+        marker = self.root / 'active-ledger-blocked.json'
+        control.save(marker, {'commit': self.before})
+        with self.assertRaisesRegex(ValueError, 'versioned_checker_evidence'):
+            control.execute(self.root, blocked=lambda root: True,
+                            repair=lambda *args: self.fail('legacy marker invoked repair'))
+        self.assertTrue(marker.exists())
+
+    def test_entry_passes_verified_checker_identity_to_tick_and_repair(self):
+        directory = self.root / 'code' / self.target
+        with patch.object(control.subprocess, 'run') as run:
+            control.invoke(directory, self.target)
+            control.revalidate(directory)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs['env']['REPORT_CD_EXPECTED_SHA'], self.target)
+            self.assertEqual(call.kwargs['env']['REPORT_CD_LEDGER_REVALIDATION_VERSION'], '1')
+
+    def test_blocked_ledger_revalidates_only_with_installed_controller(self):
+        control.save(self.root / 'active-ledger-blocked.json',
+                     {'commit': self.before, 'checker_commit': self.before, 'ledger_revalidation_version': 1})
+        verified = []
+        def repair(directory):
+            verified.append(directory.name)
+            return self.result('deferred')
+        def never(*args):
+            self.fail('Unexpected external read or deployment')
+        result = control.execute(self.root, prepare=never, call=never, observe=never, read=never,
+                                 blocked=lambda root: root == self.root, repair=repair)
+        self.assertEqual(verified, [self.before])
+        self.assertEqual(json.loads(result.stdout)['status'], 'deferred')
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        self.assertFalse((self.root / 'control-pending.json').exists())
+
     def test_pinned_controller_cannot_deploy_a_different_commit(self):
         (self.root / 'active.json').write_text(json.dumps({'commit': self.before}))
         config = {'control': str(self.root), 'state': str(self.root)}
         with patch.dict(publisher.os.environ, {'REPORT_CD_EXPECTED_SHA': self.target}), \
-                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'snapshot'), \
+                patch.object(publisher, 'health', return_value=True), patch.object(publisher, 'validate_active_ledger'), \
                 patch.object(publisher, 'select_candidate', return_value={'commit': 'c' * 40}), \
                 patch.object(publisher, 'stage') as stage:
             with self.assertRaisesRegex(publisher.Deferred, 'superseded'):

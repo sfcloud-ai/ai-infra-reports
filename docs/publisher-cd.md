@@ -10,7 +10,7 @@
 
 ## 一次性主机接入
 
-管理员审查后安装固定的 `publisher_cd.py`、`publisher-cd.service` 和 `publisher-cd.timer`。固定入口本身不从应用仓库自动替换，也不自动修改权限、安全规则、运行时镜像或部署账号。应用 `scripts/publisher-service.mjs` 及 Publisher 业务模块随 release 更新。
+管理员在合入需要新版复验的候选之前，按 [控制程序接入步骤](../deployment/control-cd.md) 安装并核实固定的 `control_entry.py`、`publisher-cd.service` 和 `publisher-cd.timer`。已安装的旧单元可能直接运行 `publisher_cd.py`，首次更换入口必须经过主机授权和单独验收。固定入口本身不从应用仓库自动替换，也不自动修改权限、安全规则、运行时镜像或部署账号。应用 `scripts/publisher-service.mjs` 及 Publisher 业务模块随 release 更新。
 
 root 所有的 `/etc/ai-report-publisher-cd.json` 明确指定 `base`、`control`、`state`、`publisher_config`、`unit`、`node`、`git`、`image`、`uid`、`gid`、`validation_uid`。这些值从已核实的服务布局取得，不能来自 Slack 消息。`control` 是 root 私有目录，初始 `active.json` 只记录已验证的线上 `commit`。验证账号与生产账号必须分离，沿用已安装、按摘要固定的容器镜像和 Node/Git 运行时。
 
@@ -58,3 +58,10 @@ root 所有的 `/etc/ai-report-publisher-cd.json` 明确指定 `base`、`control
 首次切换应在交付负责人确认的发布空档执行。合入前对现役账本运行 `python3 -B deployment/edition_cutover_preflight.py /path/to/handoff.sqlite "$pause_start_ts"`。传入空档开始时的 Unix 秒数，含六位小数。预检确认 Slack 已扫描至该时刻，并核对待处理命令、已签发许可与原发布回执。检查发现待办时，先按原许可和仍有效的 Git 基线完成交付，再合入。从检查至部署完成，由原交付负责人维持同一空档，随后恢复生产。
 
 CD 也在隔离账本副本上核对未接收的许可。已上线的残缺报告沿相同日期和六个固定网址发布完整的重要修订。尚未签发许可的旧分页预约在原操作全部结算后可沿整期修订入口补全。首次企微通知以实际出站回执为准。
+
+
+## 直连发布门禁的启用顺序
+
+先把能读当期 Brief 精确提交且能执行发布门禁的 Publisher 部署为原路下的兼容版本。用隔离账本验证回退目标能读相同的冻结 Brief、T4 起止记录及已结算结果，并会拒绝缺少原编辑签核或 Git 门禁的作业。保存同账本回退的原生证据，两版均经正常的受保护发布。
+
+打开直连前，确认新一期尚未认领。已开启直连或仍有未终结的直连作业时，部署与回滚均要求运行时支持直连发布门禁。有冻结托管时钟记录时，还要求运行时接受账本中对应的每个精确 Brief pin。

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {GitHub,PREFIX,operationError,rateLimitInfo} from "../scripts/github.mjs";
-import {propose,reconcileProposal} from "../scripts/propose.mjs";
+import {propose,reconcileProposal,reconcileGatedProposal} from "../scripts/propose.mjs";
 import {readReports,REPOSITORY} from "../scripts/archive.mjs";
 import {FakeGitHub} from "./helpers/fake-github.mjs";
 import {execFile} from "node:child_process";
@@ -201,4 +201,61 @@ test("reconciliation refuses divergent report trees and complete-list pagination
   return call(method,route,body,options);
  };
  await assert.rejects(()=>reconcileProposal(clean,bundle,clean.base),error=>error.diagnostic.code==="incomplete_response");assert.equal(writes(clean).length,0);
+});
+
+test('direct proposal admission requires ordinary CI for the exact existing PR, head and base',async()=>{
+ const api=new FakeGitHub();
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).outcome,'absent');
+ assert.equal(writes(api).length,0);
+ const first=await propose(api,bundle,api.base),pr=api.pulls[0],before=writes(api).length;
+ pr.base.sha=api.base;
+ const call=api.request.bind(api),repositoryURL='https://api.github.com'+PREFIX;
+ const assoc={number:pr.number,head:{sha:first.sha,repo:{url:repositoryURL}},base:{sha:api.base,repo:{url:repositoryURL}}};
+ const current={id:716,workflow_id:153,path:'.github/workflows/validate.yml',event:'pull_request',head_sha:first.sha,
+  head_branch:pr.head.ref,head_repository:{full_name:REPOSITORY},status:'completed',conclusion:'success',pull_requests:[assoc]};
+ let runs=[],jobs=[],linked=[],suite=null;
+ api.request=async(method,route,body,options)=>{
+  assert.equal(method,'GET');
+  if(route===PREFIX+'/actions/workflows/validate.yml')return {id:153,path:current.path};
+  if(route.startsWith(PREFIX+'/actions/workflows/153/runs?')){
+   assert.equal(options.requireSinglePage,true);return {workflow_runs:runs};
+  }
+  if(route===PREFIX+'/actions/runs/716/jobs?per_page=100')return {jobs};
+  if(route===PREFIX+'/commits/'+first.sha+'/pulls?per_page=100')return linked;
+  if(route===PREFIX+'/check-suites/155')return suite;
+  return call(method,route,body,options);
+ };
+ for(const invalid of [
+  [],
+  [{...current,head_sha:'f'.repeat(40)}],
+  [{...current,pull_requests:[{...assoc,base:{...assoc.base,sha:'f'.repeat(40)}}]}],
+  [{...current,pull_requests:[{...assoc,number:pr.number+1}]}],
+  [{...current,pull_requests:[assoc,{...assoc,number:pr.number+1}]}],
+  [current,{...current,id:717,conclusion:'failure'}],
+ ]){
+  runs=invalid;
+  assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ }
+ runs=[current];
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ jobs=[{name:'validate',status:'completed',conclusion:'success'}];
+ pr.base.sha='f'.repeat(40);
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'main_moved');
+ pr.base.sha=api.base;
+ const allowed=await reconcileGatedProposal(api,bundle,api.base);
+ assert.equal(allowed.validation_run_id,current.id);
+ assert.equal(allowed.sha,first.sha);
+ runs=[{...current,pull_requests:[],check_suite_id:155}];
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ pr.state='closed';pr.merged_at='2026-11-04T00:00:00Z';
+ api.refs.delete(pr.head.ref);
+ const closed={...pr,base:{...pr.base,sha:api.base}};
+ linked=[closed,{...closed,number:closed.number+1}];
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ linked=[closed];
+ suite={id:155,app:{slug:'github-actions'},head_sha:first.sha,head_branch:pr.head.ref,status:'completed',conclusion:'success'};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).validation_run_id,current.id);
+ suite.app={slug:'unverified-check'};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ assert.equal(writes(api).length,before);
 });
