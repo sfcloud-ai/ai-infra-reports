@@ -242,7 +242,7 @@ async function sendEditorClock(round,id,operation,phase,bytes,secret){
 }
 export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now,clockSession=null){
  const [op,id,first,second,third,...rest]=args;
- need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim'].includes(op)||rest.length===0),'invalid_direct_client_args');
+ need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim','submit'].includes(op)||rest.length===0),'invalid_direct_client_args');
  const round=(a,body)=>request(host,a,body);
  if(op==='editor-finish'){
   need(args.length===4&&isAbsolute(first??'')&&isAbsolute(second??''),'invalid_direct_client_args');

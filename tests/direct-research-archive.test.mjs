@@ -11,6 +11,26 @@ test('writer parses direct publication, revisions, and historical receipt querie
  assert.equal(parseDirectArchiveArgs(['publication',id,owner]).readOnly,true);
  assert.equal(parseDirectArchiveArgs(['publication',revision,owner]).readOnly,true);
 });
+test('direct client submits a replacement base and binds it in the receipt',async()=>{
+ const {directClient}=await import('../scripts/direct-research-client.mjs');
+ const host='isolated-t4', base='a'.repeat(40), args=['submit',id,owner,'1',owner];
+ const receipt={status:'admitted',request_id:id,receipt_id:'t4-direct-submit:'+owner,bundle_sha256:hash};
+ const request=async(destination,command,body)=>{
+  assert.equal(destination,host);
+  assert.deepEqual(command,[...args,base]);
+  assert.equal(body,undefined);
+  return {...receipt,publication_base_sha:base};
+ };
+ assert.deepEqual(await directClient(host,[...args,base],request),{...receipt,publication_base_sha:base});
+ await assert.rejects(directClient(host,[...args,base],async()=>({...receipt,publication_base_sha:'c'.repeat(40)})),
+  /direct_submit_receipt_binding/);
+ await assert.rejects(directClient(host,[...args,hash],()=>assert.fail('invalid base reached transport')),
+  /invalid_direct_client_args/);
+ assert.deepEqual(await directClient(host,args,async(_destination,command)=>{
+  assert.deepEqual(command,args);
+  return receipt;
+ }),receipt);
+});
 test('direct SSH archive entry accepts bounded typed commands, never requester filesystem paths',()=>{
  assert.deepEqual(parseDirectArchiveArgs(['put',id,owner,'1',hash,'5']),{
   operation:'put',id,auth:{request_id:id,owner_id:owner,epoch:1},hash,length:5});
