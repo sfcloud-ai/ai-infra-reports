@@ -272,6 +272,7 @@ function requireEditorPublication(db,run,args,bundle,audit,cache){
  const draftMember=bundle.files.find(file=>file.path.endsWith('/report.json'));
  need(result?.stage==='editor'&&['ok','success'].includes(result.stage_status)&&result.request_id===run.request_id&&
   result.operation_id===op.operation_id&&result.input_sha256===op.input_hash&&result.bundle_sha256===args.bundle_sha256&&
+  result.elapsed_seconds===op.elapsed_seconds&&result.reserved_seconds===op.reserved_seconds&&
   result.dispatch_started===true&&draftMember?.sha256===draft.sha256&&result.draft_sha256===draft.sha256&&
   result.output_sha256===draft.sha256&&audit.inputs?.draft_sha256===draft.sha256&&binds(attestation,signoff)&&
   signed?.type==='in_stage_independent_fact_check'&&signed.decision==='facts_approved'&&signed.request_id===run.request_id&&
@@ -875,8 +876,12 @@ function apply(db,c,now,config,commandHash,direct=false){
    c.args.operations[0]?.kind==='model'&&c.args.operations[0]?.key==='editor')&&
    Array.isArray(c.args.operations)&&c.args.operations.length>0&&c.args.operations.length<=8,'operation_batch');
   if(clock!==undefined)need(hostedEditorClockPlan(plan),'direct_editor_clock_plan_required');
-  if(hostedEditorClockPlan(plan)&&c.args.operations.some(op=>op?.kind==='model'&&op.key==='editor'))
+  if(hostedEditorClockPlan(plan)&&c.args.operations.some(op=>op?.kind==='model'&&op.key==='editor')){
    need(direct&&clock===DIRECT_EDITOR_CLOCK_VERSION,'direct_editor_clock_plan_required');
+   const research=db.prepare("SELECT * FROM research_control_ops WHERE request_id=? AND kind='model' AND operation_key='research' ORDER BY rowid DESC LIMIT 1").get(run.request_id);
+   need(research?.phase==='acknowledged'&&classifiedResult(db,run,research,cache)?.outcome==='success',
+    'direct_editor_requires_settled_research');
+  }
   for(const op of c.args.operations){
    need(exact(op,'operation_id,kind,key,input_sha256,input,max_seconds')&&string(op.operation_id,UUID)&&['source','model','native'].includes(op.kind)&&typeof op.key==='string'&&op.key.length>0&&op.key.length<=180&&string(op.input_sha256,HASH)&&integer(op.max_seconds,0,(budget?operationBudget({schema_version:'research_plan_v4',limits:budget.limits},op.kind):operationBudget(plan,op.kind))),'operation_fields');
    need(!db.prepare('SELECT 1 FROM research_control_ops WHERE operation_id=?').get(op.operation_id),'operation_id_used');

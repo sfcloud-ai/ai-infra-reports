@@ -501,7 +501,7 @@ test('direct publication admits only the existing permitted bytes and records Pa
    signed_at:new Date(now+1).toISOString(),
    exact_candidate:{'ai-brief-bundle.json':descriptor(bundle),'editor-review-request.json':descriptor(reviewRequest),'draft.json':descriptor(draft)},
    publication_members:[...files].map(([publication_path,raw])=>({publication_path,...descriptor(raw)}))}));
-  const stage=Buffer.from(JSON.stringify({stage:'editor',stage_status:'ok',status:'ok',dispatch_started:true,request_id:id,operation_id:editor,elapsed_seconds:1,
+  const stage=Buffer.from(JSON.stringify({stage:'editor',stage_status:'ok',status:'ok',dispatch_started:true,request_id:id,operation_id:editor,elapsed_seconds:1,reserved_seconds:90,
    started_at:new Date(now).toISOString(),finished_at:new Date(now+2).toISOString(),
    input_sha256:input_hash,grant_command_id:reserveCmd.command_id,bundle_sha256:hash,draft_sha256:draftHash,output_sha256:draftHash,
    independent_fact_check:descriptor(signoff)}));
