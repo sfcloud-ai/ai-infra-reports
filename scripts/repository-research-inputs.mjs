@@ -16,7 +16,7 @@ export const HOSTED_EDITOR_CLOCK_BRIEF_SHA='9dd35c864edc42c2a77bb355a16f2d2ef89b
 // prompts that use the same hosted clock protocol bytes.
 const HOSTED_EDITOR_CLOCK_BRIEF_REVISIONS=new Set([
  HOSTED_EDITOR_CLOCK_BRIEF_SHA,'c5083082f55b42caf8ad0fd81592def427c3cdbd',
- '9115e1d1356f91ec1d7377d6dff61050cbb116c6',
+ '7a30cbae8760c71156e4a677b6cad288b89ec327',
 ]);
 export const hostedEditorClockPlan=plan=>HOSTED_EDITOR_CLOCK_BRIEF_REVISIONS.has(plan.prompt_commit_sha)&&
  plan.files?.[HOSTED_EDITOR_CLOCK_INPUT]===HOSTED_EDITOR_CLOCK_SHA256;
