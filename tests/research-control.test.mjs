@@ -1728,9 +1728,12 @@ for(const variant of ['legacy','direct','direct timeout'])test('research resumes
 });
 
 test('editor continuation reads a bound findings inventory before classifying new content',()=>{
- for(const repeated of [false,true]){
+ for(const variant of ['new','repeated','timeout without body','success without body']){
+  const repeated=variant==='repeated';
   const common={request_id:id,operation_id:randomUUID(),stage:'research',input_sha256:'a'.repeat(64)};
-  const record={operation_id:randomUUID(),input_sha256:'b'.repeat(64),result_sha256:'c'.repeat(64),body_sha256:digest(Buffer.from(repeated?'new original source body':'prior bytes'))};
+  const record={operation_id:randomUUID(),input_sha256:'b'.repeat(64),result_sha256:'c'.repeat(64),
+   body_sha256:variant.endsWith('without body')?null:digest(Buffer.from(repeated?'new original source body':'prior bytes')),
+   status:variant.startsWith('timeout')?'timeout':'ok'};
   const findings=Buffer.from(JSON.stringify({...common,source_records:{prior:record}}));
   const outputs=[{name:'findings.json',sha256:digest(findings)}];
   const research=Buffer.from(JSON.stringify({...common,outputs,status:'partial',elapsed_seconds:1}));
@@ -1740,7 +1743,8 @@ test('editor continuation reads a bound findings inventory before classifying ne
   try{
    const op=f.next({},{research:original.research});
    const answer=execute(f.s,command('reserve',{operations:[op]},f.run));
-   if(repeated)assert.equal(answer.code,'model_continuation_no_new_content');
+   if(variant==='success without body')assert.equal(answer.code,'model_continuation_original_source_reference');
+   else if(repeated)assert.equal(answer.code,'model_continuation_no_new_content');
    else assert.equal(answer.status,'committed',JSON.stringify(answer));
   }finally{f.s.close();}
  }
@@ -2595,7 +2599,7 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
  }finally{s.close();}
 });
 }
-for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','62b08a4458c89c31773c57c79356025833136d0c']){
+for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','12f9a2d701eea9a94a7f229a43716c47c1073bd2']){
 test('opted-in Editor settles once using the exact host clock pair from the original request ('+briefPin+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
  const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');

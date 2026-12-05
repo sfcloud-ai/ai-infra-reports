@@ -623,7 +623,8 @@ function referencedEditorInput(document,run,previousId,stored){
  const findings=read(hash), records=findings?.source_records;
  check(['request_id','operation_id','input_sha256','stage'].every(k=>findings?.[k]===result[k])&&records&&typeof records==='object'&&!Array.isArray(records));
  const sources=Object.values(records).map(record=>{
-  check(record&&string(record.operation_id,UUID)&&['input_sha256','result_sha256','body_sha256'].every(k=>string(record[k],HASH)));
+  check(record&&string(record.operation_id,UUID)&&['input_sha256','result_sha256'].every(k=>string(record[k],HASH))&&
+   (string(record.body_sha256,HASH)||record.body_sha256===null&&['failed','timeout'].includes(record.status)));
   const {operation_id,input_sha256,result_sha256,body_sha256}=record;
   return {operation_id,input_sha256,result_sha256,body_sha256};
  });
