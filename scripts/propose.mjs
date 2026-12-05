@@ -93,11 +93,27 @@ export async function reconcileGatedProposal(api,bundle,expectedBase,options){
  const repositoryURL='https://api.github.com'+PREFIX;
  const matching=Array.isArray(runs)?runs.filter(run=>Number.isSafeInteger(run.id)&&run.id>0&&
   run.workflow_id===workflow.id&&run.path===workflowPath&&run.event==='pull_request'&&run.head_sha===proposal.sha&&
-  run.head_branch===proposal.branch&&run.head_repository?.full_name===REPOSITORY&&
-  run.pull_requests?.some(pr=>pr.number===number&&pr.head?.sha===proposal.sha&&pr.base?.sha===expectedBase&&
-   pr.head.repo?.url===repositoryURL&&pr.base.repo?.url===repositoryURL)):[];
+  run.head_branch===proposal.branch&&run.head_repository?.full_name===REPOSITORY):[];
  const latest=matching.sort((a,b)=>b.id-a.id)[0];
- if(latest?.status!=='completed'||latest.conclusion!=='success')return {outcome:'blocked',reason:'ordinary_ci'};
+ if(latest?.status!=='completed'||latest.conclusion!=='success'||!Array.isArray(latest.pull_requests))
+  return {outcome:'blocked',reason:'ordinary_ci'};
+ const associated=latest.pull_requests.some(pr=>pr.number===number&&pr.head?.sha===proposal.sha&&pr.base?.sha===expectedBase&&
+  pr.head.repo?.url===repositoryURL&&pr.base.repo?.url===repositoryURL);
+ // GitHub can drop the run's PR association after merging. As in the merge
+ // workflow's read-only recovery, require a single commit-associated PR.
+ if(!associated){
+  if(!proposal.merged||latest.pull_requests.length||!Number.isSafeInteger(latest.check_suite_id)||latest.check_suite_id<=0)
+   return {outcome:'blocked',reason:'ordinary_ci'};
+  const linked=await api.request('GET',PREFIX+'/commits/'+proposal.sha+'/pulls?per_page=100',undefined,{requireSinglePage:true});
+  const pr=Array.isArray(linked)&&linked.length===1?linked[0]:null;
+  if(pr?.number!==number||pr.state!=='closed'||!pr.merged_at||pr.head?.sha!==proposal.sha||pr.head.ref!==proposal.branch||
+     pr.head.repo?.full_name!==REPOSITORY||pr.base?.sha!==expectedBase||pr.base.ref!=='main'||pr.base.repo?.full_name!==REPOSITORY)
+   return {outcome:'blocked',reason:'ordinary_ci'};
+  const suite=await api.request('GET',PREFIX+'/check-suites/'+latest.check_suite_id);
+  if(suite?.id!==latest.check_suite_id||suite.app?.slug!=='github-actions'||suite.head_sha!==proposal.sha||
+     suite.head_branch!==proposal.branch||suite.status!=='completed'||suite.conclusion!=='success')
+   return {outcome:'blocked',reason:'ordinary_ci'};
+ }
  const {jobs}=await api.request('GET',PREFIX+'/actions/runs/'+latest.id+'/jobs?per_page=100',
   undefined,{requireSinglePage:true})??{};
  const checks=Array.isArray(jobs)?jobs.filter(job=>job.name==='validate'):[];

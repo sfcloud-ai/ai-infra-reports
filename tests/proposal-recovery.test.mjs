@@ -212,7 +212,7 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
  const assoc={number:pr.number,head:{sha:first.sha,repo:{url:repositoryURL}},base:{sha:api.base,repo:{url:repositoryURL}}};
  const current={id:716,workflow_id:153,path:'.github/workflows/validate.yml',event:'pull_request',head_sha:first.sha,
   head_branch:pr.head.ref,head_repository:{full_name:REPOSITORY},status:'completed',conclusion:'success',pull_requests:[assoc]};
- let runs=[],jobs=[];
+ let runs=[],jobs=[],linked=[],suite=null;
  api.request=async(method,route,body,options)=>{
   assert.equal(method,'GET');
   if(route===PREFIX+'/actions/workflows/validate.yml')return {id:153,path:current.path};
@@ -220,6 +220,8 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
    assert.equal(options.requireSinglePage,true);return {workflow_runs:runs};
   }
   if(route===PREFIX+'/actions/runs/716/jobs?per_page=100')return {jobs};
+  if(route===PREFIX+'/commits/'+first.sha+'/pulls?per_page=100')return linked;
+  if(route===PREFIX+'/check-suites/155')return suite;
   return call(method,route,body,options);
  };
  for(const invalid of [
@@ -238,5 +240,17 @@ test('direct proposal admission requires ordinary CI for the exact existing PR, 
  const allowed=await reconcileGatedProposal(api,bundle,api.base);
  assert.equal(allowed.validation_run_id,current.id);
  assert.equal(allowed.sha,first.sha);
+ runs=[{...current,pull_requests:[],check_suite_id:155}];
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ pr.state='closed';pr.merged_at='2026-11-04T00:00:00Z';
+ api.refs.delete(pr.head.ref);
+ const closed={...pr,base:{...pr.base,sha:api.base}};
+ linked=[closed,{...closed,number:closed.number+1}];
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
+ linked=[closed];
+ suite={id:155,app:{slug:'github-actions'},head_sha:first.sha,head_branch:pr.head.ref,status:'completed',conclusion:'success'};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).validation_run_id,current.id);
+ suite.app={slug:'unverified-check'};
+ assert.equal((await reconcileGatedProposal(api,bundle,api.base)).reason,'ordinary_ci');
  assert.equal(writes(api).length,before);
 });
