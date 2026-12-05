@@ -3,6 +3,7 @@
 import hashlib
 import datetime
 import json
+import http.client
 import os
 from pathlib import Path
 import tempfile
@@ -83,14 +84,16 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(control.current_record(self.root)[0], self.old)
         self.assertFalse((self.root / 'control-pending.json').exists())
 
-    def test_known_failure_or_application_rollback_blocks_the_same_candidate(self):
-        for status, code in [('blocked', 1), ('rolled_back', 0)]:
-            with self.subTest(status=status):
-                (self.root / 'control-blocked.json').unlink(missing_ok=True)
-                self.run_candidate(lambda *args: self.result(status, code))
-                self.assertEqual(control.current_record(self.root)[0], self.old)
-                with self.assertRaisesRegex(ValueError, 'previously_failed'):
-                    self.run_candidate(lambda *args: self.fail('不得重复失败候选'))
+    def test_verified_rollback_fences_candidate_but_generic_failure_does_not(self):
+        self.run_candidate(lambda *args: self.result('unavailable', 1))
+        self.assertFalse((self.root / 'control-blocked.json').exists())
+        rollback = SimpleNamespace(returncode=0, stdout=json.dumps({
+            'status': 'rolled_back', 'commit': self.before, 'failed_candidate': self.target,
+        }).encode())
+        self.run_candidate(lambda *args: rollback)
+        self.assertEqual(control.current_record(self.root)[0], self.old)
+        with self.assertRaisesRegex(ValueError, 'previously_failed'):
+            self.run_candidate(lambda *args: self.fail('不得重复失败候选'))
 
     def test_unknown_outcome_preserves_intent_and_never_repeats_execution(self):
         def timeout(*args):
@@ -115,6 +118,14 @@ class ControlTests(unittest.TestCase):
         self.run_candidate(lambda *args: self.result('current'))
         self.assertEqual(previous.read_text(), 'preserve known rollback target')
         self.assertFalse((self.root / 'control-pending.json').exists())
+
+    def test_live_controller_transient_failure_does_not_fence_live_sha(self):
+        self.target = self.before
+        result = self.run_candidate(lambda *args: self.result('unavailable', 1))
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.root / 'control-blocked.json').exists())
+        self.assertFalse((self.root / 'control-pending.json').exists())
+        self.run_candidate(lambda *args: self.result('current'))
 
     def test_publisher_configuration_change_prevents_success_or_failure_classification(self):
         for code in (0, 1):
@@ -210,7 +221,7 @@ class ControlTests(unittest.TestCase):
                      {'commit': self.before, 'checker_commit': self.target, 'ledger_revalidation_version': 1})
         (self.root / 'code' / self.target / 'publisher_cd.py').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'file_changed'):
-            control.execute(self.root, blocked=lambda root: True,
+            control.execute(self.root, blocked=lambda root: True, observe=lambda *args, **kw: self.evidence,
                             repair=lambda directory: self.fail('modified checker executed'))
         self.assertEqual(control.current_record(self.root)[0], self.old)
 
@@ -259,9 +270,14 @@ class ControlTests(unittest.TestCase):
 
     def test_entry_passes_verified_checker_identity_to_tick_and_repair(self):
         directory = self.root / 'code' / self.target
+        (directory / 'ledger-revalidation.json').write_bytes(b'{"version":1}\n')
         with patch.object(control.subprocess, 'run') as run:
-            control.invoke(directory, self.target)
+            with patch.object(control.time, 'monotonic_ns', return_value=5_000_000_000):
+                control.invoke(directory, self.target)
             control.revalidate(directory)
+        self.assertEqual(run.call_args_list[0].kwargs['env']['REPORT_CD_DRAIN_BY_NS'], '2705000000000')
+        self.assertEqual(run.call_args_list[0].kwargs['env']['REPORT_CD_FORWARD_UNTIL_NS'], '5405000000000')
+        self.assertNotIn('timeout', run.call_args_list[0].kwargs)
         for call in run.call_args_list:
             self.assertEqual(call.kwargs['env']['REPORT_CD_EXPECTED_SHA'], self.target)
             self.assertEqual(call.kwargs['env']['REPORT_CD_LEDGER_REVALIDATION_VERSION'], '1')
@@ -275,12 +291,152 @@ class ControlTests(unittest.TestCase):
             return self.result('deferred')
         def never(*args):
             self.fail('Unexpected external read or deployment')
-        result = control.execute(self.root, prepare=never, call=never, observe=never, read=never,
+        result = control.execute(self.root, prepare=never, call=never, read=never,
+                                 observe=lambda *args, **kw: self.evidence,
                                  blocked=lambda root: root == self.root, repair=repair)
         self.assertEqual(verified, [self.before])
         self.assertEqual(json.loads(result.stdout)['status'], 'deferred')
         self.assertEqual(control.current_record(self.root)[0], self.old)
         self.assertFalse((self.root / 'control-pending.json').exists())
+
+    def test_state_only_marker_checks_health_and_unbound_root_marker_keeps_intent(self):
+        for wrong_checker in (False, True):
+            (self.root / 'control-pending.json').unlink(missing_ok=True)
+            control.save(self.root / 'control-release.json', self.old)
+            state_marker_exists = False
+            def call(*args):
+                nonlocal state_marker_exists
+                state_marker_exists = True
+                if wrong_checker:
+                    control.save(self.root / 'active-ledger-blocked.json',
+                                 {'commit': self.before, 'checker_commit': 'c' * 40, 'ledger_revalidation_version': 1})
+                return self.result('blocked', 1)
+            def observe(root, *, require_health=True):
+                self.assertTrue(require_health, 'untrusted block cannot waive health')
+                return dict(self.evidence)
+            kwargs = dict(prepare=lambda *args: self.new, call=call, observe=observe,
+                          blocked=lambda root: state_marker_exists,
+                          read=lambda *args: {'object': {'type': 'commit', 'sha': self.target}})
+            if wrong_checker:
+                with self.assertRaisesRegex(ValueError, 'does_not_bind'):
+                    control.execute(self.root, **kwargs)
+            else:
+                self.assertEqual(control.execute(self.root, **kwargs).returncode, 1)
+                self.assertEqual(control.current_record(self.root)[0], self.old)
+            self.assertEqual((self.root / 'control-pending.json').exists(), wrong_checker)
+            self.assertFalse((self.root / 'control-blocked.json').exists())
+
+    def test_legacy_controller_does_not_receive_revalidation_command(self):
+        with patch.object(control.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'requires_capable_controller'):
+                control.revalidate(self.root / 'code' / self.before)
+        run.assert_not_called()
+
+    def test_controller_checks_drain_deadline_before_reserving_rollback(self):
+        with patch.dict(publisher.os.environ, {'REPORT_CD_DRAIN_BY_NS': '5000'}):
+            with patch.object(publisher.time, 'monotonic_ns', return_value=4999):
+                publisher.require_drain_budget()
+            with patch.object(publisher.time, 'monotonic_ns', return_value=5000):
+                with self.assertRaisesRegex(publisher.Deferred, 'insufficient_application_rollback_window'):
+                    publisher.require_drain_budget()
+
+    def test_forward_deadline_does_not_consume_rollback_time(self):
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': '5000'}):
+            with patch.object(publisher.time, 'monotonic_ns', return_value=5000):
+                with self.assertRaisesRegex(publisher.Deferred, 'application_forward_deadline_expired'):
+                    publisher.check_forward_deadline()
+
+    def test_forward_deadline_interrupts_a_running_ledger_scan(self):
+        database = self.root / 'scan.sqlite'
+        with publisher.ledger_connection(database, readonly=False):
+            pass
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(10**9)}):
+            with patch.object(publisher.time, 'monotonic_ns', side_effect=[0, 10**9, 10**9]):
+                with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
+                    with publisher.ledger_connection(database, forward=True) as conn:
+                        conn.execute('WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000) SELECT sum(i) FROM n').fetchone()
+            with publisher.ledger_connection(database) as conn:
+                self.assertEqual(conn.execute('SELECT 1').fetchone(), (1,))
+
+    def test_forward_container_reserves_time_for_its_cleanup(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        timed_out = publisher.subprocess.TimeoutExpired('fixture', 70)
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
+                patch.object(publisher.time, 'monotonic_ns', return_value=0), \
+                patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(publisher, 'run', side_effect=timed_out) as command, \
+                patch.object(publisher.subprocess, 'run', return_value=publisher.subprocess.CompletedProcess([], 0)) as cleanup:
+            with self.assertRaisesRegex(publisher.ForwardDeadline, 'application_forward_deadline_expired'):
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
+        self.assertEqual(command.call_args.kwargs['timeout'], 70)
+        self.assertEqual(cleanup.call_args.kwargs['timeout'], 30)
+
+    def test_probe_cleanup_timeout_preserves_the_forward_deadline(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(100 * 10**9)}), \
+                patch.object(publisher.time, 'monotonic_ns', return_value=0), \
+                patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(publisher, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker run', 70)), \
+                patch.object(publisher.subprocess, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker rm', 30)):
+            with self.assertRaises(publisher.ForwardDeadline):
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
+        marker = json.loads((self.root / 'container-intent-probe-fixture.json').read_text())
+        self.assertRegex(marker['container'], r'^report-cd-[a-f0-9]{32}$')
+
+    def test_probe_requires_durable_container_intent_before_spawn(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        with patch.object(publisher, 'save', side_effect=OSError('no space')), \
+                patch.object(publisher, 'run') as command:
+            with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_intent_unavailable'):
+                publisher.container(config, self.root, ['test'], forward=True, probe=self.root / 'probe-fixture')
+        command.assert_not_called()
+
+    def test_docker_transport_defers_but_confirmed_run_needs_no_cleanup_receipt(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        for failed in (True, False):
+            probe = self.root / ('probe-failed' if failed else 'probe-exited')
+            with self.subTest(failed=failed), \
+                    patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                    patch.object(publisher, 'run', return_value='passed',
+                                 side_effect=publisher.CommandFailure(125, b'Unavailable') if failed else None), \
+                    patch.object(publisher.subprocess, 'run', side_effect=publisher.subprocess.TimeoutExpired('docker rm', 30)):
+                if failed:
+                    with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_transport_unavailable'):
+                        publisher.container(config, self.root, ['test'], probe=probe)
+                else:
+                    self.assertEqual(publisher.container(config, self.root, ['test'], probe=probe), 'passed')
+            self.assertEqual(publisher.probe_container_marker(probe).exists(), failed)
+
+    def test_confirmed_probe_remains_valid_if_the_intent_cannot_be_removed(self):
+        config = dict(validation_uid=1000, uid=1000, gid=1000, node='/node', git='/git', image='test')
+        probe = self.root / 'probe-rollback'
+        with patch.object(publisher, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(publisher, 'run', return_value='passed'), \
+                patch.object(type(probe), 'unlink', side_effect=OSError('file-system error')):
+            self.assertEqual(publisher.container(config, self.root, ['test'], probe=probe), 'passed')
+        with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+            publisher.require_closed_probes(self.root)
+
+    def test_candidate_recheck_timeout_defers_until_next_tick(self):
+        for failure in (TimeoutError('GitHub read timeout'), http.client.IncompleteRead(b'{', 1),
+                        json.JSONDecodeError('GitHub partial response', '{', 1)):
+            with self.subTest(failure=type(failure).__name__), patch.object(publisher, 'select_candidate', side_effect=failure):
+                with self.assertRaisesRegex(publisher.Deferred, 'deployment_source_recheck_unavailable'):
+                    publisher.recheck_candidate(self.before)
+
+    def test_expired_staging_releases_only_undrained_candidate(self):
+        operation = self.root / 'operation'
+        staged = operation / 'release'
+        staged.mkdir(parents=True)
+        receipt = operation / 'staged.json'
+        receipt.write_text('preserve audit')
+        meta = staged / '.publisher-cd-release.json'
+        meta.write_text(json.dumps({'commit': self.target}))
+        with self.assertRaisesRegex(ValueError, 'unexpected_deferred_staging_path'):
+            publisher.discard_undrained_release(operation, self.before)
+        publisher.discard_undrained_release(operation, self.target)
+        self.assertFalse(staged.exists())
+        self.assertEqual(receipt.read_text(), 'preserve audit')
 
     def test_pinned_controller_cannot_deploy_a_different_commit(self):
         (self.root / 'active.json').write_text(json.dumps({'commit': self.before}))
@@ -296,6 +452,15 @@ class ControlTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix', '完整部署校验在 Linux 执行')
 class DurableFileTests(unittest.TestCase):
+    def test_forward_worker_bounds_whole_read_and_reaps_it(self):
+        import time
+
+        deadline = time.monotonic_ns() + 450_100_000_000
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(deadline)}):
+            with self.assertRaises(publisher.ForwardDeadline):
+                publisher.forward_call(time.sleep, 60)
+        self.assertFalse(publisher.multiprocessing.active_children())
+
     def test_readonly_code_mode_survives_restrictive_service_umask(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'code.py'

@@ -391,6 +391,11 @@ class LedgerTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.database = self.root / "handoff.sqlite"
+        if os.name == 'nt':
+            # These fixtures exercise portable probe decisions. Linux covers the durable POSIX writer.
+            save = patch.object(cd, 'save', side_effect=lambda path, value: path.write_text(json.dumps(value)))
+            save.start()
+            self.addCleanup(save.stop)
         with connection(self.database) as database:
             database.executescript("CREATE TABLE scope(id INTEGER PRIMARY KEY,value TEXT);INSERT INTO scope VALUES(1,'pinned');"
                 "CREATE TABLE jobs(id TEXT PRIMARY KEY,phase TEXT,bytes BLOB);INSERT INTO jobs VALUES('report','receipt_sent','{}');"
@@ -657,6 +662,52 @@ class LedgerTests(unittest.TestCase):
                 cd.compatibility(config, self.root, operation, before)
         self.assertEqual(cd.snapshot(self.database), before)
 
+    def test_probes_remove_copies_but_keep_unconfirmed_cleanup(self):
+        operation = self.root / 'operation'
+        operation.mkdir()
+
+        def check(config, release, probe, expected, **kwargs):
+            (probe / 'handoff.sqlite').write_bytes(b'isolated copy')
+
+        with patch.object(cd, 'check_compatibility', side_effect=check), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))):
+            for forward in (True, False):
+                with self.subTest(forward=forward):
+                    cd.compatibility({}, self.root, operation, 'fingerprint', forward=forward)
+        self.assertEqual(list(operation.iterdir()), [])
+
+        def deferred(config, release, probe, expected, **kwargs):
+            check(config, release, probe, expected, **kwargs)
+            cd.probe_container_marker(probe).write_text('{}')
+            raise cd.ForwardDeadline('application_forward_deadline_expired')
+
+        with patch.object(cd, 'check_compatibility', side_effect=deferred), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))):
+            with self.assertRaises(cd.ForwardDeadline):
+                cd.compatibility({}, self.root, operation, 'fingerprint', forward=True)
+        self.assertEqual(len(list(operation.glob('probe-*/handoff.sqlite'))), 1)
+
+    def test_legacy_unknown_probe_is_checked_before_selecting_candidate(self):
+        probe = self.root / 'previous-operation' / 'probe-example'
+        probe.mkdir(parents=True)
+        (probe / 'cleanup-unconfirmed.json').write_text('{}')
+        (self.root / 'active.json').write_text(json.dumps({'commit': 'a' * 40}))
+        with patch.object(cd, 'select_candidate') as select:
+            with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+                cd._tick({'control': str(self.root)})
+        select.assert_not_called()
+
+    def test_probe_directory_failure_never_records_cleanup_intent(self):
+        operation = self.root / 'operation'
+        operation.mkdir()
+        with patch.object(type(operation), 'mkdir', side_effect=OSError('no space')), \
+                patch.object(cd, 'save') as save, patch.object(cd, 'check_compatibility') as check:
+            with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_directory_unavailable'):
+                cd.compatibility({}, self.root, operation, 'fingerprint', forward=True)
+        save.assert_not_called()
+        check.assert_not_called()
+        cd.require_closed_probes(operation)
+
     def test_scheduled_schema_is_snapshotted_and_unsettled_work_blocks_cutover(self):
         with connection(self.database) as database:
             for sql in cd.SCHEDULED_SCHEMA.values():
@@ -828,6 +879,38 @@ class RecoveryTests(unittest.TestCase):
         tick.assert_not_called()
         recovery.assert_not_called()
 
+    def test_forward_deadline_resumes_original_without_fencing_candidate(self):
+        self.unit.write_bytes(self.old_unit)
+        self.record["phase"] = "drained"
+        pending = self.root / "pending.json"
+        pending.unlink()
+        staged = self.operation / "release"
+        staged.mkdir()
+        (staged / ".publisher-cd-release.json").write_text(json.dumps({"commit": self.target}))
+        before = cd.snapshot(self.database)
+        original = str(Path(self.config["base"]) / "releases" / self.before)
+        statuses = [{"ActiveState": "inactive", "MainPID": "0"},
+                    {"ActiveState": "active", "MainPID": "456", "WorkingDirectory": original}]
+
+        def expired(config):
+            pending.write_text(json.dumps(self.record))
+            cd.check_forward_deadline()
+
+        with patch.dict(os.environ, {"REPORT_CD_FORWARD_UNTIL_NS": "0"}), \
+                patch.object(cd, "_tick", side_effect=expired), \
+                patch.object(cd, "properties", side_effect=statuses), patch.object(cd, "run") as command, \
+                patch.object(cd, "health", return_value=True), patch.object(cd, "compatibility") as compatibility, \
+                patch.object(cd, "save", side_effect=lambda p, v: p.write_text(json.dumps(v))):
+            result = cd.tick(self.config)
+
+        self.assertEqual(result, {"status": "deferred", "reason": "application_forward_deadline_expired", "commit": self.before})
+        self.assertEqual(cd.snapshot(self.database), before)
+        self.assertFalse(pending.exists())
+        self.assertFalse(staged.exists())
+        self.assertFalse((self.root / "blocked.json").exists())
+        compatibility.assert_not_called()
+        command.assert_called_once_with(["/bin/systemctl", "start", cd.SERVICE])
+
     def test_unconfirmed_original_drain_never_restarts_or_signals_again(self):
         current = {"ActiveState": "active", "MainPID": "123", "WorkingDirectory": str(Path(self.config["base"]) / "releases" / self.before)}
         with patch.object(cd, "properties", return_value=current), patch.object(cd, "run") as command:
@@ -865,6 +948,29 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse((self.root / "pending.json").exists())
         self.assertEqual(json.loads((self.root / "blocked.json").read_text())["commit"], self.target)
         self.assertEqual(command.call_args_list[-1].args[0], ["/bin/systemctl", "start", cd.SERVICE])
+
+    def test_rollback_restarts_original_even_if_isolated_copy_cannot_be_removed(self):
+        before = cd.snapshot(self.database)
+        original = str(Path(self.config['base']) / 'releases' / self.before)
+        statuses = [{'ActiveState': 'failed', 'MainPID': '0'},
+                    {'ActiveState': 'active', 'MainPID': '456', 'WorkingDirectory': original}]
+
+        def proved(config, release, probe, expected, **kwargs):
+            self.assertEqual(expected, before)
+            (probe / 'handoff.sqlite').write_bytes(b'isolated copy')
+
+        with patch.object(cd, 'properties', side_effect=statuses), patch.object(cd, 'run') as command, \
+                patch.object(cd, 'check_compatibility', side_effect=proved), patch.object(cd, 'health', return_value=True), \
+                patch.object(cd.shutil, 'rmtree', side_effect=OSError('injected cleanup I/O error')), \
+                patch.object(cd, 'save', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+                patch.object(cd, 'atomic', side_effect=lambda p, d, **kw: p.write_bytes(d)):
+            result = cd.recover_known_attempt(self.config)
+        self.assertEqual(result['status'], 'rolled_back')
+        self.assertEqual(cd.snapshot(self.database), before)
+        self.assertFalse((self.root / 'pending.json').exists())
+        self.assertIn(['/bin/systemctl', 'start', cd.SERVICE], [call.args[0] for call in command.call_args_list])
+        with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
+            cd.require_closed_probes(self.operation)
 
     def test_changed_config_or_foreign_unit_is_never_overwritten(self):
         self.unit.write_bytes(b"foreign")
@@ -1388,7 +1494,7 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1414,7 +1520,7 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1429,14 +1535,14 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             if installed:
                 self.install()
             before=cd.snapshot(self.database)
-            with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+            with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
                 cd.compatibility(config,self.root,operation,before)
             self.assertEqual(cd.snapshot(self.database),before)
         def mutation(config, release, arguments, **kwargs):
             mount=kwargs['extra'][1]; copied=Path(mount[len('type=bind,src='):-len(',dst=/probe')])/'handoff.sqlite'
             with connection(copied) as database:
                 database.execute("UPDATE research_recovery_authorizations SET bytes=?", (b'changed',))
-        with patch.object(cd,'container',side_effect=mutation), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=mutation), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'automatic_state_migration_not_supported'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1777,7 +1883,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
                 mount = kwargs['extra'][1]
                 copied = Path(mount[len('type=bind,src='):-len(',dst=/probe')]) / 'handoff.sqlite'
                 self.assertEqual(cd.snapshot(copied), before)
-            with patch.object(cd, 'container', side_effect=probe), patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(os, 'chown'):
+            with patch.object(cd, 'container', side_effect=probe), patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(os, 'chown', create=True):
                 cd.compatibility(config, self.root, operation, before)
             self.assertEqual(cd.snapshot(self.database), before)
 
@@ -1796,7 +1902,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
