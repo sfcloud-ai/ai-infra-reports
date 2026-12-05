@@ -1078,10 +1078,13 @@ def compatibility(config, release, operation, expected, *, forward=False):
     probe = operation / ("probe-" + uuid.uuid4().hex)
     cleanup = operation / ("cleanup-unconfirmed-" + probe.name + ".json")
     try:
+        probe.mkdir(mode=0o700)
+    except OSError as error:
+        raise Deferred("isolated_probe_directory_unavailable") from error
+    try:
         save(cleanup, {"probe": probe.name})
     except OSError as error:
         raise Deferred("isolated_probe_intent_unavailable") from error
-    probe.mkdir(mode=0o700)
     try:
         return check_compatibility(config, release, probe, expected, forward=forward)
     finally:

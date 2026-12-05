@@ -10,7 +10,12 @@ test("publisher CD source, ledger and interrupted-deployment guards",()=>{
  assert.ifError(result.error);
  assert.equal(result.status,0,result.stdout+result.stderr);
  assert.match(result.stderr,/\bOK\b/);
- assert.doesNotMatch(result.stderr,/skipped=/);
+ if(process.platform==="win32"){
+   assert.match(result.stderr,/test_competing_deployment_and_activation_defer_without_mutating .* skipped 'Linux deployment lock'/);
+   assert.match(result.stderr,/\bOK \(skipped=1\)/);
+ }else{
+   assert.doesNotMatch(result.stderr,/skipped=/);
+ }
 });
 
 // The root-owned controller cannot import the application runtime. Keep its

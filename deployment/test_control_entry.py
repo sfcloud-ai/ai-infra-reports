@@ -417,16 +417,6 @@ class ControlTests(unittest.TestCase):
         with self.assertRaisesRegex(publisher.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
             publisher.require_closed_probes(self.root)
 
-    @unittest.skipUnless(os.name == 'posix', 'The CD forward worker uses fork on Linux')
-    def test_forward_worker_bounds_whole_read_and_reaps_it(self):
-        import time
-
-        deadline = time.monotonic_ns() + 450_100_000_000
-        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(deadline)}):
-            with self.assertRaises(publisher.ForwardDeadline):
-                publisher.forward_call(time.sleep, 60)
-        self.assertFalse(publisher.multiprocessing.active_children())
-
     def test_candidate_recheck_timeout_defers_until_next_tick(self):
         for failure in (TimeoutError('GitHub read timeout'), http.client.IncompleteRead(b'{', 1),
                         json.JSONDecodeError('GitHub partial response', '{', 1)):
@@ -462,6 +452,15 @@ class ControlTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix', '完整部署校验在 Linux 执行')
 class DurableFileTests(unittest.TestCase):
+    def test_forward_worker_bounds_whole_read_and_reaps_it(self):
+        import time
+
+        deadline = time.monotonic_ns() + 450_100_000_000
+        with patch.dict(publisher.os.environ, {'REPORT_CD_FORWARD_UNTIL_NS': str(deadline)}):
+            with self.assertRaises(publisher.ForwardDeadline):
+                publisher.forward_call(time.sleep, 60)
+        self.assertFalse(publisher.multiprocessing.active_children())
+
     def test_readonly_code_mode_survives_restrictive_service_umask(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'code.py'

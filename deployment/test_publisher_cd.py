@@ -391,6 +391,11 @@ class LedgerTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.database = self.root / "handoff.sqlite"
+        if os.name == 'nt':
+            # These fixtures exercise portable probe decisions. Linux covers the durable POSIX writer.
+            save = patch.object(cd, 'save', side_effect=lambda path, value: path.write_text(json.dumps(value)))
+            save.start()
+            self.addCleanup(save.stop)
         with connection(self.database) as database:
             database.executescript("CREATE TABLE scope(id INTEGER PRIMARY KEY,value TEXT);INSERT INTO scope VALUES(1,'pinned');"
                 "CREATE TABLE jobs(id TEXT PRIMARY KEY,phase TEXT,bytes BLOB);INSERT INTO jobs VALUES('report','receipt_sent','{}');"
@@ -636,6 +641,17 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_cleanup_requires_reconciliation'):
                 cd._tick({'control': str(self.root)})
         select.assert_not_called()
+
+    def test_probe_directory_failure_never_records_cleanup_intent(self):
+        operation = self.root / 'operation'
+        operation.mkdir()
+        with patch.object(type(operation), 'mkdir', side_effect=OSError('no space')), \
+                patch.object(cd, 'save') as save, patch.object(cd, 'check_compatibility') as check:
+            with self.assertRaisesRegex(cd.Deferred, 'isolated_probe_directory_unavailable'):
+                cd.compatibility({}, self.root, operation, 'fingerprint', forward=True)
+        save.assert_not_called()
+        check.assert_not_called()
+        cd.require_closed_probes(operation)
 
     def test_scheduled_schema_is_snapshotted_and_unsettled_work_blocks_cutover(self):
         with connection(self.database) as database:
@@ -1417,7 +1433,7 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1443,7 +1459,7 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1458,14 +1474,14 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             if installed:
                 self.install()
             before=cd.snapshot(self.database)
-            with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+            with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
                 cd.compatibility(config,self.root,operation,before)
             self.assertEqual(cd.snapshot(self.database),before)
         def mutation(config, release, arguments, **kwargs):
             mount=kwargs['extra'][1]; copied=Path(mount[len('type=bind,src='):-len(',dst=/probe')])/'handoff.sqlite'
             with connection(copied) as database:
                 database.execute("UPDATE research_recovery_authorizations SET bytes=?", (b'changed',))
-        with patch.object(cd,'container',side_effect=mutation), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=mutation), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'automatic_state_migration_not_supported'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
@@ -1678,7 +1694,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
                 mount = kwargs['extra'][1]
                 copied = Path(mount[len('type=bind,src='):-len(',dst=/probe')]) / 'handoff.sqlite'
                 self.assertEqual(cd.snapshot(copied), before)
-            with patch.object(cd, 'container', side_effect=probe), patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(os, 'chown'):
+            with patch.object(cd, 'container', side_effect=probe), patch.object(cd, 'legacy_dependency_mount', return_value=[]), patch.object(os, 'chown', create=True):
                 cd.compatibility(config, self.root, operation, before)
             self.assertEqual(cd.snapshot(self.database), before)
 
@@ -1697,7 +1713,7 @@ class ArchiveRecoveryCdTests(unittest.TestCase):
             self.assertNotIn('config_opened', result.stderr)
             self.assertNotIn('state_opened', result.stderr)
             raise ValueError('candidate_incompatible')
-        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown'):
+        with patch.object(cd,'container',side_effect=probe), patch.object(cd,'legacy_dependency_mount',return_value=[]), patch.object(os,'chown',create=True):
             with self.assertRaisesRegex(ValueError,'candidate_incompatible'):
                 cd.compatibility(config,self.root,operation,before)
         self.assertEqual(cd.snapshot(self.database),before)
