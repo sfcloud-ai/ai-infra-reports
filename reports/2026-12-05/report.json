@@ -1,0 +1,155 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-05",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-05",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。两引擎分支与文章范围有限，智谱博客404，具身回看仅首屏。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜短请求突发进入 KV 预热预算",
+      "summary": "vLLM 在 MI355X 的作者对照中测到短请求铺满请求槽时的额外临时显存。",
+      "sha256": "f0b644285528e4bf48ab01fb832c507e6e2b752ede3256957fbbe547a80f1dde"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜单 H200 的 Gemma 4 吞吐对照",
+      "summary": "NVIDIA 在并发 8 的厂商对照中报告约两倍输出吞吐，并给出同并发基线和时延限制。",
+      "sha256": "99f92cc4cac2df9c9383d7d17191219ef53f186cb97aaff43060e56feb682efc"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜Qwen4 MoE 路径与 MiniMax M4 权重进度",
+      "summary": "两个时点分别涉及 vLLM 合入和模型公告，部署评估应另核权重交付与目标硬件。",
+      "sha256": "9e0caa504b08025819c9e41a83f9bb4327c5e24c841da18529e1a6f32c2cf37f"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜主窗巡检与 SuGA 实验室回看",
+      "summary": "主窗 arXiv 定向查询返回零条，LeRobot 实读两页。SuGA 仅作为 72 小时背景。",
+      "sha256": "cbdbd2383581157fad285242e61dd16796a171e7be89598db844ab4f54740fb6"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜Gemma 4 E4B 草稿层在构造时绑定 KV",
+      "summary": "vLLM 修复目标层注册时序，并在指定单 H200 对照验证映射、接受长度与输出。",
+      "sha256": "7b27b0c1f5c216fa507fa3308394a15d9ad005ae7e9d7d5e3539c2680c126fae"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜Mooncake 扩到预填充流水线",
+      "summary": "SGLang 合入跨 PP 的 Mooncake 前缀恢复。本页还记录 vLLM 分专题更新及 DeepInfer 巡检范围。",
+      "sha256": "61154bb3485ce7408b8071093f5a71493699ea19cef4dc6dce960749409cebed"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-05-vllm-pr-69927",
+      "event_key": "vllm-pr-69927",
+      "title": "vLLM 将短请求突发纳入可扩展 KV 预热",
+      "summary": "MI355X 指定对照每组跑三轮，主线 0/2 组通过，PR 3/3 组通过。短请求按序列分配的临时状态进入尺寸估算。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69927/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-05-nvidia-nim-tuning-20261204",
+      "event_key": "nvidia-nim-tuning-20261204",
+      "title": "NIM 调优在单 H200 上给出 Gemma 4 同并发对照",
+      "summary": "Gemma 4 26B A4B IT 在 BF16、TP1、并发 8 的厂商对照中，输出吞吐约为基础 vLLM 的两倍。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/how-nvidia-nim-tuning-delivers-2x-throughput-for-open-models/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-05-minimax-m4-announcement-20261204",
+      "event_key": "minimax-m4-announcement-20261204",
+      "title": "MiniMax 公告 M4，官方项目预告发布权重",
+      "summary": "公告给出 2.74T 总参数及每 token 66B 激活参数，项目链接已提供 API 入口。",
+      "source_urls": [
+        "https://www.minimax.io/blog/m4",
+        "https://api.github.com/repos/MiniMax-AI/MiniMax-M4/readme"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-05-vllm-pr-71659",
+      "event_key": "vllm-pr-71659",
+      "title": "vLLM 合入 Qwen4 MoE，新增 QSA NVFP4 KV",
+      "summary": "在 Qwen4Exp 上增加架构别名和 NVFP4 KV 路径，各 GPU 后端的适用条件见原补丁。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71659/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-05-embodied-coverage-20261205",
+      "event_key": "embodied-coverage-20261205",
+      "title": "具身训练巡检｜主窗定向查询与 72 小时首屏",
+      "summary": "主窗 Atom 定向检索返回 0 条。LeRobot 读两页，72 小时 Atom 实读首屏 30/70。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612032220+TO+202612042220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&page=1&per_page=35&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=35&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612012220+TO+202612042220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-05-vllm-pr-71205",
+      "event_key": "vllm-pr-71205",
+      "title": "Gemma 4 E4B 草稿层提前绑定同类 KV 目标",
+      "summary": "构造时即校验目标层，载入后复制尺度。单 H200 的作者试验保留 BF16 接受长度和 FP8 复跑边界。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71205/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-05-sglang-pr-53143",
+      "event_key": "sglang-pr-53143",
+      "title": "SGLang 将 Mooncake 层式前缀恢复扩到 PD 预填充流水线",
+      "summary": "PP0 统一探测，广播边界并汇总跨 stage 的加载和 offload 结果。性能数字限定在作者 B300 假权重对照。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53143/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-05-deepinfer-coverage-20261205",
+      "event_key": "deepinfer-coverage-20261205",
+      "title": "DeepInfer 巡检｜代码窗口与基础设施索引",
+      "summary": "本次 closed PR、默认分支提交和发布查询范围内无主窗入选。历史文章正文留缺。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/commits?per_page=100&since=2026-12-03T22%3A20%3A00Z&until=2026-12-04T22%3A20%3A00Z",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "d23b10324104b5220438635c449118e55564dcfdf57b143f0084b8606de9a6ea",
+      "alt": "12 月 5 日晨报六专题。短请求预热、单 H200 NIM 对照、Qwen4 MoE 和 MiniMax 公告、具身回看、Gemma 草稿 KV、SGLang 预填充流水线和 DeepInfer 状态。部分晨报｜覆盖缺口：架构、具身、引擎。两引擎分支与文章范围有限，智谱博客404，具身回看仅首屏。"
+    },
+    {
+      "path": "assets/kv-warmup-burst.png",
+      "sha256": "e6e7608af3fc003d3246288fb5e32e9e10bf4edd4ff1c8ca019b365d6ed98e2c",
+      "alt": "MI355X 上作者的短请求突发对照。Qwen3.5-0.8B、MTP 3、2 GiB floor，一次提交 1,024 条、每条 13 token。每组跑三轮，主线 0/2 组通过，PR 3/3 组通过。临时预留从 2.92 GiB 增至 4.50 GiB。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
