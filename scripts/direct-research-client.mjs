@@ -1,11 +1,13 @@
 import {validResearchStageSources} from './research-stage-input.mjs';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {open,readFile,stat,unlink} from 'node:fs/promises';
 import {uptime} from 'node:os';
 import {dirname,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
+import {createInterface} from 'node:readline';
+import {DIRECT_EDITOR_CLOCK_VERSION,EDITOR_CLOCK_ACTION,editorClockId} from './editor-clock.mjs';
 
 const ID=/^morning-\d{8}-r1$/;
 const REVISION=/^morning-\d{8}-r(?:[2-9]|[1-9][0-9]{1,3})$/;
@@ -193,29 +195,75 @@ async function syncClockParent(path){
  try{await directory.sync();}
  finally{await directory.close();}
 }
-async function finishEditorClock(id,stageStart,destination,wall){
- const bytes=await boundedFile(stageStart,32768), original=JSON.parse(bytes);
+function editorFinishSample(id,bytes,wall){
+ const original=JSON.parse(bytes);
  need(original?.clock==='node_hrtime_v1'&&original.stage==='editor'&&original.request_id===id&&
   UUID.test(original.operation_id??'')&&/^[0-9]{1,20}$/.test(original.start_monotonic_ns??''),'editor_stage_clock_binding');
  const end=process.hrtime.bigint(), elapsed=Number(end-BigInt(original.start_monotonic_ns))/1e9;
  need(elapsed>0&&elapsed<=original.reserved_seconds,'editor_stage_clock_outside_grant');
  const finished=wall(),wallElapsed=(finished-Date.parse(original.started_at))/1000;
  need(wallElapsed>=0&&Math.abs(wallElapsed-elapsed)<=1,'editor_stage_clock_discontinuity');
- const timing={stage:'editor',request_id:id,operation_id:original.operation_id,stage_start_sha256:hash(bytes),
+ return {stage:'editor',request_id:id,operation_id:original.operation_id,stage_start_sha256:hash(bytes),
   end_monotonic_ns:end.toString(),finished_at:new Date(finished).toISOString(),elapsed_seconds:elapsed};
- const file=await open(destination,'wx',0o600);
- try{await file.writeFile(JSON.stringify(timing)+'\n');await file.sync();}
+}
+async function writeEditorClock(destination,bytes,recovery=false){
+ let file;
+ try{file=await open(destination,'wx',0o600);}
+ catch(error){
+  if(recovery&&error.code==='EEXIST'&&(await boundedFile(destination,32768)).equals(bytes))return;
+  throw error;
+ }
+ try{await file.writeFile(bytes);await file.sync();}
  finally{await file.close();}
  await syncClockParent(destination);
- return timing;
 }
-export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now){
+function observedEditorClock(receipt,id,operation,phase){
+ const raw=Buffer.from(receipt?.clock_base64??'','base64');
+ need(receipt?.status==='editor_clock_committed'&&receipt.command_transport==='t4_direct_control_v1'&&
+  receipt.request_id===id&&receipt.operation_id===operation&&receipt.phase===phase&&
+  receipt.command_id===editorClockId(operation,phase)&&receipt.dispatch_granted===false&&
+  receipt.clock_base64===raw.toString('base64')&&raw.length<=2500&&receipt.clock_sha256===hash(raw),'editor_host_clock_unconfirmed');
+ const sample=JSON.parse(raw);
+ need(sample.request_id===id&&sample.operation_id===operation&&sample.stage==='editor','editor_host_clock_unconfirmed');
+ return raw;
+}
+async function sendEditorClock(round,id,operation,phase,bytes,secret){
+ const command=editorClockId(operation,phase);
+ const body=Buffer.from(JSON.stringify({action:EDITOR_CLOCK_ACTION,request_id:id,command_id:command,operation_id:operation,
+  phase,clock_base64:bytes.toString('base64'),execution_secret:secret}));
+ const receipt=await round(['control',id,command,String(body.length)],body);
+ need(observedEditorClock(receipt,id,operation,phase).equals(bytes)&&!receipt.replayed,'editor_host_clock_unconfirmed');
+ return receipt;
+}
+export async function directClient(host,args,request=sshDirectRequest,monotonic=elapsedClock,wall=Date.now,clockSession=null){
  const [op,id,first,second,third,...rest]=args;
  need(DEST.test(host??'')&&(ID.test(id??'')||['revise','publication'].includes(op)&&REVISION.test(id??''))&&(['editor-claim','research-claim'].includes(op)||rest.length===0),'invalid_direct_client_args');
  const round=(a,body)=>request(host,a,body);
  if(op==='editor-finish'){
   need(args.length===4&&isAbsolute(first??'')&&isAbsolute(second??''),'invalid_direct_client_args');
-  return finishEditorClock(id,first,second,wall);
+  const bytes=await boundedFile(first,32768);
+  need(JSON.parse(bytes).host_clock_version===undefined,'editor_finish_requires_original_session');
+  const timing=editorFinishSample(id,bytes,wall);
+  await writeEditorClock(second,JSON.stringify(timing)+'\n');
+  return timing;
+ }
+ if(op==='editor-clock-recover'){
+  need(args.length===5&&UUID.test(first??'')&&isAbsolute(second??'')&&isAbsolute(third??'')&&second!==third,'invalid_direct_client_args');
+  const receipts={};
+  for(const [phase,destination] of [['start',second],['finish',third]]){
+   const tag=randomUUID(),key=editorClockId(first,phase);
+   const observation=await round(['command-receipt',id,tag,key]);
+   need(observation?.request_id===id&&observation.query_id===tag&&observation.original_command_id===key,'editor_host_clock_unconfirmed');
+   if(observation.status==='not_found')break;
+   need(observation.status==='observed','editor_host_clock_unconfirmed');
+   const original=observation.original_result;
+   const bytes=observedEditorClock(original,id,first,phase);
+   if(phase==='finish')need(JSON.parse(bytes).stage_start_sha256===receipts.start.clock_sha256,'editor_host_clock_unconfirmed');
+   await writeEditorClock(destination,bytes,true);
+   receipts[phase]=original;
+  }
+  return {status:receipts.finish?'editor_clock_recovered':receipts.start?'editor_clock_start_only':'editor_clock_not_found',
+   request_id:id,operation_id:first,dispatch_granted:false,receipts};
  }
  if(op==='source-stop-recover'){
   need(args.length===4,'invalid_direct_client_args');
@@ -234,6 +282,10 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   need((!editor&&args.length===6||args.length===7)&&UUID.test(operation??'')&&
    [grant,timing,input,...(editor?[extra]:[])].every(p=>isAbsolute(p??'')),'invalid_direct_client_args');
   const bytes=await boundedFile(input,512*1024),frozen=JSON.parse(bytes);
+  const clockVersion=editor?JSON.parse(await boundedFile(grant,32768)).result?.direct_grant?.editor_clock_version:undefined;
+  const hosted=clockVersion!==undefined;
+  if(hosted)need(clockVersion===DIRECT_EDITOR_CLOCK_VERSION&&typeof clockSession?.start==='function'&&
+   typeof clockSession?.finish==='function','editor_original_clock_session_required');
   need(frozen?.request_id===id&&frozen.stage===stage,'direct_'+stage+'_input_binding');
   if(stage==='research'&&frozen.schema_version==='model_prepublication_continuation_v1'){
    const projected=await boundedFile(payload,512*1024);
@@ -249,6 +301,24 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   let retryable=false;
   try{
    return await runDirectOperation(grant,timing,operation,async (context,authorize)=>{
+    const claimed={status:stage+'_dispatch_consumed',request_id:context.request_id,operation_id:operation,
+     grant_command_id:context.command_id,input_sha256:context.input_sha256,
+     receipt_sha256:context.receipt_hash,reserved_seconds:context.reserved_seconds,native_dispatch:context};
+    if(hosted){
+     const secret=randomBytes(32).toString('hex');
+     const {grant:originalGrant,...nativeDispatch}=context;
+     const started=Buffer.from(JSON.stringify({...editorClockFields(context,wall),native_dispatch:nativeDispatch,
+      host_clock_version:DIRECT_EDITOR_CLOCK_VERSION,execution_sha256:hash(secret)})+'\n');
+     const committed=await sendEditorClock(round,id,operation,'start',started,secret);
+     await writeEditorClock(extra,started,true);
+     authorize();
+     clockSession.start({...claimed,host_clock_version:DIRECT_EDITOR_CLOCK_VERSION,clock_receipt:committed});
+     await clockSession.finish(context.reserved_seconds);
+     const timing=editorFinishSample(id,started,wall);
+     const finished=Buffer.from(JSON.stringify(timing)+'\n');
+     const finishReceipt=await sendEditorClock(round,id,operation,'finish',finished,secret);
+     return {status:'editor_clock_finished',...timing,clock_receipt:finishReceipt};
+    }
     // Emit the sample from this successful claim, before allowing editing.
     if(startFile){
      const {grant:originalGrant,...nativeDispatch}=context;
@@ -256,12 +326,9 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
      await startFile.writeFile(JSON.stringify(started)+'\n');await startFile.sync();
      authorize();
     }
-    return {status:stage+'_dispatch_consumed',request_id:context.request_id,operation_id:operation,
-     grant_command_id:context.command_id,input_sha256:context.input_sha256,
-     receipt_sha256:context.receipt_hash,reserved_seconds:context.reserved_seconds,
-     native_dispatch:context};
+    return claimed;
    },{host,request,monotonic,wall,
-    beforeClaim:editor?async()=>{
+    beforeClaim:editor&&!hosted?async()=>{
      startFile=await open(extra,'wx',0o600);
      await syncClockParent(extra);
     }:undefined,
@@ -349,7 +416,15 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
 if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
  try{
   const [host,...args]=process.argv.slice(2);
-  const r=await directClient(host,args);
+  const clockSession={start:result=>console.log(JSON.stringify(result)),async finish(seconds){
+   const input=createInterface({input:process.stdin,terminal:false});
+   const timeout=setTimeout(()=>input.close(),seconds*1000);
+   try{
+    const line=await input[Symbol.asyncIterator]().next();
+    need(!line.done&&line.value==='finish','editor_original_clock_session_closed');
+   }finally{clearTimeout(timeout);input.close();process.stdin.pause();}
+  }};
+  const r=await directClient(host,args,undefined,undefined,undefined,clockSession);
   const failure=['not_started','not_confirmed'].includes(r.status);
   console.log(JSON.stringify(['control','command-receipt'].includes(args[0])&&!failure?{type:'control_observed',result:r}:r));
   if(failure)process.exitCode=1;

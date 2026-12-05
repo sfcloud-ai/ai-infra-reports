@@ -14,6 +14,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
 import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion} from './research-archive.mjs';
+import {DIRECT_EDITOR_CLOCK_VERSION,editorClockSettlement} from './editor-clock.mjs';
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';
@@ -822,7 +823,11 @@ function apply(db,c,now,config,commandHash,direct=false){
   need(exact(c.args,'archive_sha256'),'checkpoint_fields');archive(db,c.request_id,c.args.archive_sha256);
   db.prepare('UPDATE research_control_runs SET checkpoint_hash=? WHERE request_id=?').run(c.args.archive_sha256,c.request_id);
  }else if(c.action==='reserve'){
-  need(exact(c.args,'operations')&&Array.isArray(c.args.operations)&&c.args.operations.length>0&&c.args.operations.length<=8,'operation_batch');
+  const clock=c.args.editor_clock_version;
+  need((exact(c.args,'operations')||direct&&exact(c.args,'operations,editor_clock_version')&&
+   clock===DIRECT_EDITOR_CLOCK_VERSION&&c.args.operations?.length===1&&
+   c.args.operations[0]?.kind==='model'&&c.args.operations[0]?.key==='editor')&&
+   Array.isArray(c.args.operations)&&c.args.operations.length>0&&c.args.operations.length<=8,'operation_batch');
   for(const op of c.args.operations){
    need(exact(op,'operation_id,kind,key,input_sha256,input,max_seconds')&&string(op.operation_id,UUID)&&['source','model','native'].includes(op.kind)&&typeof op.key==='string'&&op.key.length>0&&op.key.length<=180&&string(op.input_sha256,HASH)&&integer(op.max_seconds,0,(budget?operationBudget({schema_version:'research_plan_v4',limits:budget.limits},op.kind):operationBudget(plan,op.kind))),'operation_fields');
    need(!db.prepare('SELECT 1 FROM research_control_ops WHERE operation_id=?').get(op.operation_id),'operation_id_used');
@@ -929,6 +934,7 @@ function apply(db,c,now,config,commandHash,direct=false){
      const code=op.kind==='source'?'direct_source_result_binding':'direct_model_result_binding';
      need(candidate&&elapsed!==null&&candidate.elapsed_seconds===elapsed&&consumedDirectWork(db,run,op,candidate),code);
      if(op.kind==='model')need(['success','ok','partial','failed','timeout'].includes(candidate.stage_status??candidate.status),code);
+     editorClockSettlement(db,run.request_id,op,candidate,stored);
     }
     if(direct&&op.kind==='source'&&candidate?.status!=='not_dispatched'){
      need(directSourceResultBound(db,op,candidate,elapsed),'direct_source_result_binding');
@@ -991,6 +997,7 @@ function apply(db,c,now,config,commandHash,direct=false){
  const directGrant=direct&&grants.length?{
   transport:'t4_direct_control_v1',issued_at:(now/1000).toFixed(6),
   ...(grants.some(op=>op.kind==='source')?{source_dispatch_version:DIRECT_SOURCE_DISPATCH_VERSION}:{}),
+  ...(c.action==='reserve'&&c.args.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION?{editor_clock_version:DIRECT_EDITOR_CLOCK_VERSION}:{}),
   dispatch_deadline_ms:grants.some(op=>op.kind!=='native')?(budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000):lease
  }:null;
  return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,...(directGrant?{direct_grant:directGrant}:{}),...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};

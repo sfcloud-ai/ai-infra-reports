@@ -10,6 +10,7 @@ import {canonicalRequestDate,MAX_BUNDLE} from './report-handoff.mjs';
 import {assertIntakeScope} from './publisher-inbox.mjs';
 import {isHandoffLockBusy,withHandoffLock,withHandoffReadLock} from './handoff-lock.mjs';
 import {privateDirectory,privateFile,validateLiveConfig,requireActiveLedger,PUBLISHER_LEDGER_LIMIT} from './run-handoff.mjs';
+import {commitEditorClock,EDITOR_CLOCK_ACTION} from './editor-clock.mjs';
 
 const RUN=/^morning-\d{8}-r1$/;
 const REVISION=/^morning-\d{8}-r(?:[2-9]|[1-9][0-9]{1,3})$/;
@@ -80,7 +81,9 @@ export async function runDirectArchive(configFile,args,input){
  need(process.platform==='linux'&&process.getuid()>0&&path.isAbsolute(configFile),'direct_archive_local_service_required');
  const request=parseDirectArchiveArgs(args);
  const data=request.length?await exactDirectBody(input,request.length):null;
- const command=request.operation==='control'?decodeResearchControl(data):null;
+ const payload=request.operation==='control'?JSON.parse(data):null;
+ const clock=payload?.action===EDITOR_CLOCK_ACTION?payload:null;
+ const command=request.operation==='control'&&!clock?decodeResearchControl(data):null;
  if(command)need(command.request_id===request.id&&command.command_id===request.command_id,'direct_control_binding');
  const config=validateLiveConfig(JSON.parse((await privateFile(configFile,16384)).toString('utf8')));
  await privateDirectory(config.state_dir);
@@ -122,6 +125,11 @@ export async function runDirectArchive(configFile,args,input){
    if(command){
     const publicationCheck=['permit','page_permit'].includes(command.action)?await preparePublicationCheck(db,data):null;
     return executeDirectResearchControl(db,config,data,Date.now(),{publicationCheck});
+   }
+   if(clock){
+    need(directResearchArchiveRun(db,request.id)&&Date.now()>=Number(config.research_control.activation_ts)*1000,
+     'direct_archive_not_selected');
+    return commitEditorClock(db,request.id,request.command_id,clock,Date.now());
    }
    if(['dispatch','source-prepare','source-start','source-expiry'].includes(request.operation))return consumeDirectDispatch(db,config,request);
    if(request.operation==='submit')return await submitDirectReport(db,config,request);

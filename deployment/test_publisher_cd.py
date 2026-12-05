@@ -1834,6 +1834,20 @@ class DirectActiveLedgerTests(unittest.TestCase):
                     db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps(receipt),))
                     self.assertEqual(cd.direct_source_dispatch_runtime_required(db), needed)
 
+    def test_hosted_editor_clock_requires_compatible_rollback_after_first_grant(self):
+        with connection(":memory:") as db:
+            self.assertFalse(cd.editor_clock_runtime_required(db))
+            db.execute("CREATE TABLE research_control_commands(result TEXT)")
+            for receipt, needed in (
+                ({"status": "dispatch_consumed", "kind": "model", "key": "editor"}, False),
+                ({"direct_grant": {"source_dispatch_version": 1}}, False),
+                ({"direct_grant": {"editor_clock_version": 1}}, True),
+                ({"status": "editor_clock_committed"}, True),
+            ):
+                db.execute("DELETE FROM research_control_commands")
+                db.execute("INSERT INTO research_control_commands VALUES (?)", (json.dumps(receipt),))
+                self.assertEqual(cd.editor_clock_runtime_required(db), needed)
+
     def test_dotted_event_key_guard_requires_durable_publication_evidence(self):
         def packet(key):
             report = {"entries": [{"id": "suga", "event_key": key}]}
