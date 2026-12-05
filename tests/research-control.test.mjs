@@ -2595,7 +2595,7 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
  }finally{s.close();}
 });
 }
-for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','7a30cbae8760c71156e4a677b6cad288b89ec327']){
+for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','c3ef786e8889efff3b476232a17e3e19b66f9110']){
 test('opted-in Editor settles once using the exact host clock pair from the original request ('+briefPin+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
  const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');

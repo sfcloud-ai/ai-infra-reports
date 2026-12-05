@@ -1032,6 +1032,7 @@ DIRECT_RESEARCH_CAPABILITY = "const direct=await import('./scripts/research-arch
 REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT_EVENT_KEY_VERSION!==1)throw Error('report_event_keys_require_compatible_release');"
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
+DIRECT_PUBLICATION_BASE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_BASE_RUNTIME_VERSION!==1)throw Error('direct_publication_base_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_PINS = (
     "const clockPins=await import('./scripts/repository-research-inputs.mjs');"
@@ -1071,6 +1072,7 @@ def compatibility(config, release, operation, expected):
     copied = json.loads(Path(config["publisher_config"]).read_text())
     with closing(sqlite3.connect(database)) as isolated:
         needs_direct_gate = direct_publication_gate_required(isolated, copied)
+        needs_direct_base = direct_publication_base_required(isolated)
         needs_direct = direct_research_runtime_required(isolated)
         needs_direct_revision = direct_revision_runtime_required(isolated)
         needs_direct_dispatch = direct_dispatch_runtime_required(isolated)
@@ -1109,6 +1111,8 @@ def compatibility(config, release, operation, expected):
         script += DIRECT_EDITOR_CLOCK_CAPABILITY
     if needs_direct_gate:
         script += DIRECT_PUBLICATION_GATE_CAPABILITY
+    if needs_direct_base:
+        script += DIRECT_PUBLICATION_BASE_CAPABILITY
     if needs_report_event_keys:
         script += REPORT_EVENT_KEY_CAPABILITY
     if needs_report_parts:
@@ -1194,17 +1198,28 @@ def direct_publication_gate_required(db, publisher_config):
             ='t4_direct_publication_v1' LIMIT 1""").fetchone() is not None
 
 
+def direct_publication_base_required(db):
+    if not {"phase", "detail"} <= {column[1] for column in db.execute("PRAGMA table_info(jobs)")}:
+        return False
+    return db.execute("""SELECT 1 FROM jobs WHERE phase!='receipt_sent'
+        AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.publication_base_sha') END
+            IS NOT NULL LIMIT 1""").fetchone() is not None
+
+
 def validate_direct_gate_before_drain(config, database, rollback):
     installed = json.loads(Path(config["publisher_config"]).read_text())
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
         required = direct_publication_gate_required(source, installed)
-    if not required:
+        needs_base = direct_publication_base_required(source)
+    if not (required or needs_base):
         return
+    script = (DIRECT_PUBLICATION_GATE_CAPABILITY if required else "") + (DIRECT_PUBLICATION_BASE_CAPABILITY if needs_base else "")
     try:
-        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", DIRECT_PUBLICATION_GATE_CAPABILITY],
+        container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", script],
                   uid=config["uid"], readonly=True, extra=legacy_dependency_mount(config, rollback))
     except CommandFailure as error:
-        if b"Error: direct_publication_gate_requires_compatible_release" in error.output.splitlines():
+        if {b"Error: direct_publication_gate_requires_compatible_release",
+                b"Error: direct_publication_base_requires_compatible_release"}.intersection(error.output.splitlines()):
             raise Deferred("direct_publication_gate_requires_manual_cutover") from None
         raise
 

@@ -263,6 +263,9 @@ function requireEditorPublication(db,run,args,bundle,audit,cache){
  need(original?.sha256===args.bundle_sha256&&stage?.sha256===op.result_file&&signoff?.sha256===proof.signoff_sha256&&request&&draft,code);
  let result,signed;
  try{result=JSON.parse(stage.data);signed=JSON.parse(signoff.data);}catch{refuse(code);}
+ const started=researchMicros(result?.started_at),approved=researchMicros(signed?.signed_at),finished=researchMicros(result?.finished_at);
+ need(started!==null&&approved!==null&&finished!==null&&started<=approved&&approved<=finished,code);
+ editorClockSettlement(db,run.request_id,op,result,stored);
  const exactCandidate=signed?.exact_candidate;
  const binds=(descriptor,actual)=>descriptor?.sha256===actual.sha256&&descriptor?.bytes===actual.data.length;
  const attestation=result?.independent_fact_check;

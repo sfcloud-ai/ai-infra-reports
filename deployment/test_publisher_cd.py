@@ -1851,6 +1851,19 @@ class DirectActiveLedgerTests(unittest.TestCase):
                 db.execute("INSERT INTO jobs (phase,detail) VALUES (?,?)", (phase, json.dumps({"intake_transport": transport})))
                 self.assertEqual(cd.direct_publication_gate_required(db, {}), needed)
 
+    def test_reprojected_publication_requires_compatible_runtime_until_complete(self):
+        with connection(":memory:") as db:
+            db.execute("CREATE TABLE jobs(phase TEXT, detail TEXT)")
+            for phase, detail, required in (
+                ("pr_open", {"pr": "fixture"}, False),
+                ("pr_open", {"publication_base_sha": "a" * 40}, True),
+                ("verified", {"publication_base_sha": "a" * 40}, True),
+                ("receipt_sent", {"publication_base_sha": "a" * 40}, False),
+            ):
+                db.execute("DELETE FROM jobs")
+                db.execute("INSERT INTO jobs VALUES (?,?)", (phase, json.dumps(detail)))
+                self.assertEqual(cd.direct_publication_base_required(db), required)
+
     def test_hosted_editor_clock_requires_compatible_rollback_after_first_grant(self):
         with connection(":memory:") as db:
             self.assertFalse(cd.editor_clock_runtime_required(db))

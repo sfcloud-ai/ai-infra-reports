@@ -5,6 +5,7 @@ import {digest,REPOSITORY} from "./archive.mjs";
 import {decodeBundle,requireThat,SHA} from "./report-handoff.mjs";
 import {failureDetail,safeDiagnostic,isSlackWriteUnexecuted} from "./handoff-recovery.mjs";
 export const DIRECT_PUBLICATION_GATE_RUNTIME_VERSION=1;
+export const DIRECT_PUBLICATION_BASE_RUNTIME_VERSION=1;
 const PR=new RegExp("^https://github.com/"+REPOSITORY+"/pull/([1-9][0-9]*)$");
 // An interrupted write must be reconciled before the original request advances.
 export async function advanceHandoff(state,id,io,schedulerActivation){
@@ -19,6 +20,10 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
  }
  const bundle=await decodeBundle(job.bytes);
  requireThat(bundle.hash===job.hash&&bundle.data.request_id===id,"Admitted report identity changed");
+ const projected=job.detail.publication_base_sha,publicationBase=projected??bundle.data.expected_base_sha;
+ requireThat(!projected||direct&&bundle.report.revision===1&&SHA.test(projected)&&
+  Number.isSafeInteger(job.detail.validation_run_id)&&job.detail.validation_run_id>0&&
+  ['pr_open','merged','verified','receipt_sent'].includes(job.phase),'Invalid original publication base recovery');
  if(direct&&bundle.report.revision===1&&job.phase!=='receipt_sent'){
   const row=state.db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id);
   const permit=row?.permit?JSON.parse(row.permit):null;
@@ -94,7 +99,7 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   const reads=await Promise.allSettled([io.readCommit(job.detail.head),io.readCommit(commit)]);
   const failed=reads.find(read=>read.status==='rejected');if(failed)throw failed.reason;
   const [head,merge]=reads.map(read=>read.value);
-  requireThat(head.sha===job.detail.head&&merge.sha===commit&&SHA.test(head.tree?.sha)&&head.tree.sha===merge.tree?.sha&&head.parents?.length===1&&head.parents[0].sha===bundle.data.expected_base_sha&&merge.parents?.length===1&&merge.parents[0].sha===bundle.data.expected_base_sha,"Merge must contain the exact proposed tree and base (squash only)");
+  requireThat(head.sha===job.detail.head&&merge.sha===commit&&SHA.test(head.tree?.sha)&&head.tree.sha===merge.tree?.sha&&head.parents?.length===1&&head.parents[0].sha===publicationBase&&merge.parents?.length===1&&merge.parents[0].sha===publicationBase,"Merge must contain the exact proposed tree and base (squash only)");
   state.move(id,"pr_open","merged",{...job.detail,commit});return;
  }
  if(job.phase==="merged"){
