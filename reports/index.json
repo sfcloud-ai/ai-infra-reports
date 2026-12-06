@@ -2552,6 +2552,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-06/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-07",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-07",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎发布与文章有限，智谱博客404，具身目录未读尽。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配｜Mooncake 借用引擎余下的 HBM",
+          "summary": "共享前缀池可复用引擎空闲 HBM。借出额度仍受本地活跃 KV 峰值约束。",
+          "sha256": "abb4961654c2bc0824c6d0f2b63748318cffbb378404f7be01177c534716a894",
+          "path": "reports/2026-12-07/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台｜单 H200 的 Qwen4 低并发 GEMM",
+          "summary": "作者在单 H200 低并发对照中报告流式 chunk 间隔下降，并发 4 接近持平。",
+          "sha256": "88e492d9dafd032207701ab59d14cf550a7db79723da3d8ae522c5a273de2393",
+          "path": "reports/2026-12-07/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构｜GDN ReplaySSM 的环缓冲精度",
+          "summary": "vLLM 让 d/k 环随 SSM state dtype，并将常规读出与周期重建分开。",
+          "sha256": "f98188da5904e44932ac0ab6ea76a15630ae6b5c73c2cd3b48d8c51b14e60b6d",
+          "path": "reports/2026-12-07/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练｜主窗巡检与两篇后训练回看",
+          "summary": "主窗与 72 小时定向论文筛选均返回零条，两份作者 v1 归入 168 小时背景。",
+          "sha256": "51bab11ff30ca2631026ed1f9d9f7a92b0f88a35cc00a4dcd9e44bbb0aff880f",
+          "path": "reports/2026-12-07/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型｜MI350X VF 热挂 Qwen3-4B 权重",
+          "summary": "同机 HIP VMM 缓存允许引擎只读映射同模型权重，独立生成时的 KV 另行分配。",
+          "sha256": "9a5e13f0d677af2587e981755085db6e8de3dbece85f4d4c66c31bfb6e291336",
+          "path": "reports/2026-12-07/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动｜Mooncake NVLink 整对象暂存",
+          "summary": "SGLang 将层级小范围读取合为整对象再 scatter，并保留 vLLM 和 DeepInfer 的实查范围。",
+          "sha256": "2c89ba233baffe4e5f4c3546166e493dd314c40393b46261e667ea47986d94af",
+          "path": "reports/2026-12-07/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-07/"
     }
   ],
   "entries": [
@@ -8512,6 +8565,114 @@
       "article_id": "inference-engines",
       "fingerprint": "c0a92e26b538beb3040e2b6a9f5dbe297323084356c38f6509a7f643bdb0d855",
       "date": "2026-12-06",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-sglang-pr-53975",
+      "event_key": "sglang-pr-53975",
+      "title": "SGLang 将可借 HBM 挂到 Mooncake 前缀池",
+      "summary": "GB300 合成会话随机路由对照有收益。另一组工作集已容纳的 PD 对照显示，借出过多会挤压本地 decode KV。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53975/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "5fa90a2a537b434dc12a91fbc26e10dc58402a3783fc5fa86b06db9e701f3fd3",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-vllm-pr-72187",
+      "event_key": "vllm-pr-72187",
+      "title": "vLLM 为 H200 上的 Qwen4 增加小行数 BF16 GEMM 配置",
+      "summary": "单 H200 的 FP8 权重、NVFP4 KV、MTP3 对照中，并发 1/2 的流式 chunk 间隔下降，并发 4 近持平。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72187/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "274ebd1c9e015532e3946281fdb58949205f8206cb9780d6dcaf8c74cb94048a",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-vllm-pr-71166",
+      "event_key": "vllm-pr-71166",
+      "title": "vLLM 让 GDN ReplaySSM 环保留状态精度",
+      "summary": "Qwen3.5-4B GDN 形状运行 2,000 步，对 FP64 参考的相对状态误差由 3.3e-4 降到 8.0e-7。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71166/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "e631fc83f2286531ebf19c9fa647ddfdfb3cc828b5526ea9269a2687fcef9477",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-embodied-coverage-20261207",
+      "event_key": "embodied-coverage-20261207",
+      "title": "具身训练巡检｜主窗查询、目录与 168 小时背景",
+      "summary": "主窗及 72 小时定向筛词均实返零条。LeRobot 和 cs.RO 目录留缺，两篇作者 v1 属 168 小时背景。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.05756",
+        "https://arxiv.org/abs/2612.06147",
+        "https://arxiv.org/html/2612.05756v1",
+        "https://arxiv.org/html/2612.06147v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612032220+TO+202612062220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612052220+TO+202612062220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "a1a74b4a7443a05ed56e56b45a3bed40dd883dc0a767e207e55b106108cf13d8",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-sglang-pr-54956",
+      "event_key": "sglang-pr-54956",
+      "title": "SGLang 在 MI350X VF 热挂 Qwen3-4B 权重",
+      "summary": "同模型只读 HIP VMM 映射。作者两个热挂客户端权重加载 0.74／0.73 秒，daemon 就绪时间另计。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54956/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "93187461470eaf3ceccadba92a4387befb9f16e3e9129824e0931e2c045deb76",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-sglang-pr-53973",
+      "event_key": "sglang-pr-53973",
+      "title": "SGLang 用整对象暂存加速 Mooncake NVLink 读取",
+      "summary": "B300 指定 64K 全前缀池命中单请求，作者报告 TTFT 832→89 ms；本地设备命中 58 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53973/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "764ede860d9c9593a73663a0e472cbc0c7caf13eb1eae16b1ea4f04a4b79c253",
+      "date": "2026-12-07",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-07-deepinfer-coverage-20261207",
+      "event_key": "deepinfer-coverage-20261207",
+      "title": "DeepInfer 巡检｜三组代码入口及技术索引",
+      "summary": "所读 closed PR、releases 和默认分支窗口 commits 无主窗入选，技术文章读到项目索引。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/commits?per_page=100&since=2026-12-05T22%3A20%3A00Z&until=2026-12-06T22%3A20%3A00Z",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&page=1&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "69005aaf54554c6fa30235cb80fff4acf686f2c45fa21fa94637fd3bdca2ba72",
+      "date": "2026-12-07",
       "revision": 1
     }
   ]
