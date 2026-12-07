@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-08",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-08",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与部分文章有缺口，智谱博客404，具身未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜训练与 rollout 交替怎么归还显存",
+      "summary": "vLLM 官文介绍交替用卡的回收组合，独立 ROCm 修复减少 allocator cap 内的碎片。",
+      "sha256": "6c66b67002f010783c5b5b49afa4c6ad758fe14f539a93e169bd4cd618d0296b"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜NVLink-C2C 的 HiCache 页行传输",
+      "summary": "SGLang 在 C2C 路径改用 8 CTA。GB300 传输微基准与服务时延分开衡量。",
+      "sha256": "0c8f0e3599fae3f2d05497bc410d5be25ac96e90e7794095b634506b7ce8dc61"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜Qwen4 两个精度仓更新 MTP 权重",
+      "summary": "BF16 与 FP8 仓各有提交，索引按同一模型更新记一条。",
+      "sha256": "0b138c1eb29a1fbacf1e30a380fc0d9f3bd5716fb0f38d906cd12783bd5d4e49"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜主窗巡检与两篇实验室回看",
+      "summary": "保留 LeRobot 的实际巡检边界，LiteVA 与 TempoLAM 按 v1 时点归 168 小时背景。",
+      "sha256": "52f430bce42b446e988f778001d893c43d7ff7a8cb1be41b33fcc24fe0db9555"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜Gemma 4 批量预处理与 Nemotron Decision 8B",
+      "summary": "分开看小模型多模态前处理性能和非生成式决策接口的验证。",
+      "sha256": "cd4f9150eb78faa8f215938004ab0dce8b772eb0da6525384a683324e6e12ad4"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜Mooncake PD 控制面协商",
+      "summary": "SGLang 合入协商式控制帧。本页分别记录 vLLM、SGLang 和 DeepInfer 的已查入口。",
+      "sha256": "f081990bdb9dd3674cd7f8173546add3fb14a9fa64fdffb339ffe8d5f7bcebd0"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-vllm-sleep-whole-gpu-20261207",
+      "event_key": "vllm-sleep-whole-gpu-20261207",
+      "title": "vLLM 官文展示训练与 rollout 交替显存回收",
+      "summary": "3 MiB 属 GB300 特定完整实验组合，main 已有的子集按官方文章单列。",
+      "source_urls": [
+        "https://raw.githubusercontent.com/vllm-project/vllm-project.github.io/refs/heads/main/_posts/2026-12-07-sleep-whole-gpu.md"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-08-vllm-pr-69994",
+      "event_key": "vllm-pr-69994",
+      "title": "vLLM 在 ROCm allocator cap 期间启用 expandable segments",
+      "summary": "作者单 MI355X 回归中启动 OOM 由 5/20 到 0/38，KV 缓存大小保持原容量。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69994/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-55753",
+      "event_key": "sglang-pr-55753",
+      "title": "SGLang 将 NVLink-C2C 页行传输改为 8 CTA",
+      "summary": "GB300 作者微基准每卡约 78→173 GB/s；另组 TP4 host-hit 的小追加 TTFT 有下降。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55753/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-08-qwen4-35b-mtp-weights-20261207",
+      "event_key": "qwen4-35b-mtp-weights-20261207",
+      "title": "Qwen4-35B-A3B 的 BF16 与 FP8 仓更新 MTP",
+      "summary": "两条官方提交归为同一更新，分别保留精度、LFS 指针和固定模型卡。",
+      "source_urls": [
+        "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B/commits/main",
+        "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B-FP8/commits/main"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-08-embodied-coverage-20261208",
+      "event_key": "embodied-coverage-20261208",
+      "title": "具身训练巡检｜主窗与两项 168 小时背景",
+      "summary": "Atom 定向查询零条，cs.RO 日列表读到 50/74，LeRobot 实读两页。LiteVA 与 TempoLAM 属回看。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612062220+TO+202612072220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/html/2612.07734v1",
+        "https://arxiv.org/html/2612.07906v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-08-vllm-pr-60478",
+      "event_key": "vllm-pr-60478",
+      "title": "vLLM 批量合并 Gemma 4 多模态预处理",
+      "summary": "作者 A100 对照在单图 prefill 及稳态多模态服务观察到收益，视频池化倍数单列作组件结果。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/60478/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-51364",
+      "event_key": "sglang-pr-51364",
+      "title": "SGLang 合入 Nemotron Decision 8B 决策接口",
+      "summary": "原合入声明 BF16／NVFP4 支持，B200 的 27 条 BF16 和在线 FP8 用例另列。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51364/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-53950",
+      "event_key": "sglang-pr-53950",
+      "title": "SGLang 为 Mooncake PD 控制面加入协商式 v1 帧",
+      "summary": "混用新旧对端时可走旧帧，REGISTER 的帧数和字节差异来自独立控制面对照。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53950/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-08-deepinfer-coverage-20261208",
+      "event_key": "deepinfer-coverage-20261208",
+      "title": "DeepInfer 巡检｜代码、发布与技术索引",
+      "summary": "已读 closed PR 首屏和 releases，官方 README 是项目索引，默认分支提交仍缺独立取证。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "9cc1fefcb28395fa23dd92b7990835d4c90814a043782b39aaef961b241bb815",
+      "alt": "12 月 8 日晨报六专题。训练与 rollout 回收，C2C 页行拷贝，Qwen4 MTP 更新，具身回看，Gemma 4 与 Nemotron Decision 8B，以及 Mooncake PD 帧版本协商。部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与部分文章有缺口，智谱博客404，具身未查全。"
+    },
+    {
+      "path": "assets/gb300-c2c-hicache.png",
+      "sha256": "698800bc940ae3248ad2cb33dc05b2acd4685e3cda8db167fe5c10abb30e3193",
+      "alt": "GB300 NVLink-C2C 作者对照。四卡同时做每卡 64K token 页行 H2D，每卡约 78→173 GB/s。另组 TP4 host-hit、并发 8，每请求已有 64K-token 前缀，每臂两台按 ABBA。128／512 新 token 的两次 TTFT p50 平均 为 188.5→170.5／198.5→175.5 ms。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
