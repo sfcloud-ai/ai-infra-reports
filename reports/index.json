@@ -2658,6 +2658,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-08/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-09",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-09",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与部分文章有缺口，智谱博客404，具身未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配｜XPU 缓存兼容与 ROCm 预留",
+          "summary": "SGLang 适配 XPU 的非连续 KV，vLLM 将 ROCm 可扩展 KV 的分配预留底线恢复到 2 GiB。",
+          "sha256": "e4e260251373521378368bb13fb942f37b171e6dd7d6af038adefb85677a83c4",
+          "path": "reports/2026-12-09/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台｜节点健康检查与 B200 MoE 配置",
+          "summary": "NVIDIA 文章介绍节点准入诊断，SGLang 另提供 B200 单算子基准。",
+          "sha256": "a025c5147fd83c2c538595dcda258abd34f1fcfb29cf0b057135bb20228b0680",
+          "path": "reports/2026-12-09/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构｜Qwen4 XPU 新增 NVFP4 KV 路径",
+          "summary": "Qwen4 的 XPU QSA 扩展 KV 精度。两个 README 的更正沿用此前权重事件。",
+          "sha256": "eb4d64327c466d57de3f3cc7b1ba604f7afae170c2d652332cb4b6b5f8bcd15e",
+          "path": "reports/2026-12-09/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练｜主窗巡检和两篇 72 小时回看",
+          "summary": "ContactForge 的仿真轨迹与 DARL-Pack 的工业数据、仿真验证分别记录。",
+          "sha256": "f4d8a6aa30ca4c25fdf880084249d743a87d3dfcb19637f871fa80b7f590df41",
+          "path": "reports/2026-12-09/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型｜Inkling-2-Mini 的最终 Blend RMSNorm 补丁",
+          "summary": "最终补丁保留 tldevice.tanh，作者正文的近似 tanh 对照按原实验配置另列。",
+          "sha256": "8d522bac71596272342a27c4e6e1ebeb331c5c8fe37badcf657d6a68d8c4746b",
+          "path": "reports/2026-12-09/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动｜SM80 索引头得分合并",
+          "summary": "SGLang 在受支持的 SM80 DeepSeek-V4 索引形状合并计算与归约，三个引擎按入口保留缺口。",
+          "sha256": "28f7ebf6ba21312e97bbb9bfcdc827778a88261d23138b9283ab25ae7cc2234a",
+          "path": "reports/2026-12-09/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-09/"
     }
   ],
   "entries": [
@@ -8860,6 +8913,139 @@
       "article_id": "inference-engines",
       "fingerprint": "091173262b3b4bda50d308363c3a49058d9271da8c47c87ba68da2d9c69466fc",
       "date": "2026-12-08",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-sglang-pr-48600",
+      "event_key": "sglang-pr-48600",
+      "title": "SGLang 将统一显存池的 HiCache 路径扩到 Intel XPU",
+      "summary": "B60 上三类 tiny random 测试各 2/2；已测的行步长传输与 packed 近似。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/48600/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "6aecd7cbbfe0769a67be60dbff4bde07f0dc0720650580a2be694cfc3d49e595",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-vllm-pr-69471",
+      "event_key": "vllm-pr-69471",
+      "title": "vLLM 将 ROCm 可扩展 KV 的预留底线恢复到 2 GiB",
+      "summary": "MI355X 五组 speculative decode 各十次，四组全过，MiMo 一次在 torch 上限外的 hipBLAS 分配失败。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69471/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "6d06cf90e8ed43e020141fb089aa0493e5880b06dd9517418ca80264ef2db498",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-nvidia-health-validation-20261208",
+      "event_key": "nvidia-health-validation-20261208",
+      "title": "NVIDIA 展示 GPU 节点健康诊断",
+      "summary": "NodeVerdict 汇总硬件、日志和链路信号，用于准入或维修后检查。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/evaluating-gpu-node-health-in-ai-factories-with-nvidia-health-validation/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "1ee83023a45b3df340b4d3c61f6fa263c2f1c845a3602cb358671e5d5a42e8b5",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-sglang-pr-54069",
+      "event_key": "sglang-pr-54069",
+      "title": "SGLang 为 B200 增加 Triton 3.8 FP8 MoE TMA 配置",
+      "summary": "单 B200 指定 DeepSeek TP4 unfused 单 rank 形状，uniform／Zipf 算子几何均值为 1.443×／1.375×。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54069/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "5f1177ba9b779d7ab80864998859b3fe3fc70605efc50dafcef775d5635c15a3",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-vllm-pr-71939",
+      "event_key": "vllm-pr-71939",
+      "title": "vLLM 为 Qwen4 XPU QSA 加入 NVFP4 KV",
+      "summary": "新增 split-K NVFP4 KV 分支。两 B70 的 341.7→518.0 token/s 来自独立 BF16 KV 测试。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71939/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "8837784a2aaf88bd1479c645703736eddff03d96e04994ae7f2ffa044be58672",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-embodied-coverage-20261209",
+      "event_key": "embodied-coverage-20261209",
+      "title": "具身训练巡检｜主窗与定向 72 小时回看",
+      "summary": "Atom 对实际筛词返回零条，LeRobot 实读两页，cs.RO 目录读 50/253。两篇论文仅作背景。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/html/2612.10919v1",
+        "https://arxiv.org/html/2612.11705v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612072220+TO+202612082220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "7bd43b5aa46a747014ce2fc483b1106d4f42fd932c8db84cefdf0502ad359bca",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-vllm-pr-71920",
+      "event_key": "vllm-pr-71920",
+      "title": "vLLM 合入 Inkling-2-Mini 的 head／tail 与 warp 调整",
+      "summary": "最终补丁仍用 tldevice.tanh。含硬件近似 tanh 的作者性能实验单列。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71920/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "e04a3dce584ddb6ad21e4cc9d7ea41c3a5a3d569ac2c649987b8cee307bf7b5b",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-sglang-pr-54322",
+      "event_key": "sglang-pr-54322",
+      "title": "SGLang 合并 SM80 的 DeepSeek-V4 索引头计算和归约",
+      "summary": "A100 组件对照的 4096×8192 形状耗时 5.02→4.22 ms，额外峰值 1152→128 MiB。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54322/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "8bf7f22882adde48536b6bd070fb3f3c6578bf663defc8cd64b21a875dd3126c",
+      "date": "2026-12-09",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-09-deepinfer-coverage-20261209",
+      "event_key": "deepinfer-coverage-20261209",
+      "title": "DeepInfer 巡检｜closed PR、发布与项目索引",
+      "summary": "本次 closed PR 和 releases 未见主窗入选。默认分支 commits 与完整文章仍留缺。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "5844ccc35b62da9e6e392106536879720de2ccc5f4541e3e96aa02b4086de571",
+      "date": "2026-12-09",
       "revision": 1
     }
   ]
