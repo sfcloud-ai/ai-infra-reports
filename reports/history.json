@@ -3432,6 +3432,78 @@
       "revision": 1,
       "fingerprint": "274ebd1c9e015532e3946281fdb58949205f8206cb9780d6dcaf8c74cb94048a",
       "content_sha256": "7589453ec70eb0e90c85343a4f2c89540d8fa80b43552f23b8316413770240fa"
+    },
+    {
+      "id": "2026-12-08-deepinfer-coverage-20261208",
+      "event_key": "deepinfer-coverage-20261208",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "091173262b3b4bda50d308363c3a49058d9271da8c47c87ba68da2d9c69466fc",
+      "content_sha256": "4e86d7bd287204d4abddb3f59b6801dc683fbf4513070322a515d21e90837da1"
+    },
+    {
+      "id": "2026-12-08-embodied-coverage-20261208",
+      "event_key": "embodied-coverage-20261208",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "09fb53d2c7a11c12a7635e23c392b7e6bdfa844e1385670ae8d06095b143854a",
+      "content_sha256": "28db76a4fd295b8f9d8baa6f2c9e0b60f0f230a7b733b80adeaedfd1ac452f4f"
+    },
+    {
+      "id": "2026-12-08-qwen4-35b-mtp-weights-20261207",
+      "event_key": "qwen4-35b-mtp-weights-20261207",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "90374c3372cde88f3e93a310eb7268fbc8386d9a2afe3aa50c44444babb38d19",
+      "content_sha256": "1a128f83a0b24d54bda3ecf744362d90a4b7bc1ee8de38c7ac19010dd0921e7d"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-51364",
+      "event_key": "sglang-pr-51364",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "dc61439ae0711a00265353fdf38b271745f7d323f96261458117bc7423f54ec0",
+      "content_sha256": "038886dd97582c2d189c5443e179a0b9f55f2a8f69dc502c6e17ea2c17320c82"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-53950",
+      "event_key": "sglang-pr-53950",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "85ef3c3c8ab2db334f5650ff6069d5ecc02927fc93cd56a02d40b295f89e40cc",
+      "content_sha256": "1cb125376e0112b143572c1d7d67b2d9573cadfbc65adede17b104e7f653f950"
+    },
+    {
+      "id": "2026-12-08-sglang-pr-55753",
+      "event_key": "sglang-pr-55753",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "def98ae4d8a0ab8023c0b9849495abafd47552f9d86faa69e7302a2556930af3",
+      "content_sha256": "88735760d992d0ec527fe4f05cd95b9a82ec7693b0ef48c7b8c8d10918fcbd67"
+    },
+    {
+      "id": "2026-12-08-vllm-pr-60478",
+      "event_key": "vllm-pr-60478",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "4722bda1491573eaddb44bea0a76f0e8b744dc9cca78149181fa886a72aefef0",
+      "content_sha256": "42a97949981ec5ba5822183cb20941d4b1b4a14f3a890677aaac8fafb926db1b"
+    },
+    {
+      "id": "2026-12-08-vllm-pr-69994",
+      "event_key": "vllm-pr-69994",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "fad002f72696a51af6d29f7179ffb4d61a8e28346b031aa6a308a39d646224cc",
+      "content_sha256": "27886b7618161aa0bd76a3d277fe44605f33dd3ba30b98692b6b440b7c68a5d5"
+    },
+    {
+      "id": "2026-12-08-vllm-sleep-whole-gpu-20261207",
+      "event_key": "vllm-sleep-whole-gpu-20261207",
+      "date": "2026-12-08",
+      "revision": 1,
+      "fingerprint": "b4304c8eafd95decf4f6a20bb8b7a8abbc617e6ebd604449a2ffa98f5b4c8e7f",
+      "content_sha256": "73dc808142238a254160183bfd627886ba918440152311d6ad8ae5483358aec5"
     }
   ]
 }
