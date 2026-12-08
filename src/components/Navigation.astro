@@ -1,5 +1,6 @@
 ---
 // Adapted directly from MetriCraft's grouped navigation and native details. See NOTICE.
+import ArchiveDays from "./ArchiveDays.astro";
 import {localizedGroups,href} from "../data/navigation.mjs";
 const {current}=Astro.props;
 const groups=localizedGroups(current);
@@ -13,18 +14,11 @@ const groups=localizedGroups(current);
      <summary>{year.year} 年</summary>
      <ul>
       {year.months.map(month => <li>
-       <details class="archive-month" open={month.open}>
+       <details class="archive-month" open={month.open} data-month={year.year + "-" + month.month}>
         <summary aria-label={`${year.year} 年 ${month.month} 月`}>{month.month} 月</summary>
-        <ul>
-         {month.days.map(day => <li>
-          <details class="archive-day" open={day.open}>
-           <summary aria-label={`${year.year} 年 ${month.month} 月 ${day.day} 日`}>{day.day} 日</summary>
-           <ul class="archive-pages">
-            {day.pages.map(page => <li><a href={href(page.slug)} aria-current={current===page.slug?"page":undefined}>{page.kind==="day"?"本期概览":page.title}</a></li>)}
-           </ul>
-          </details>
-         </li>)}
-        </ul>
+        {current && !month.open ? <ul data-deferred-month={href("archive-data/" + year.year + "-" + month.month)}>
+         <li class="month-fallback"><a href={href(month.days[0].slug)}>浏览{month.month}月的报告</a></li>
+        </ul> : <ArchiveDays year={year.year} month={month} current={current} />}
        </details>
       </li>)}
      </ul>
@@ -34,3 +28,44 @@ const groups=localizedGroups(current);
  </div>
  {!groups.length&&<p class="empty-nav">正式报告发布后按日期归档。</p>}
 </nav>
+
+<style>
+  ul:not([data-deferred-month]) > .month-fallback:not(:focus-within) { display: none; }
+</style>
+
+<script>
+  const months = new Map<string, Promise<HTMLUListElement>>();
+  function loadMonth(url: string) {
+    let pending = months.get(url);
+    if (!pending) {
+      pending = fetch(url).then(async response => {
+        if (!response.ok) throw new Error("Archive unavailable");
+        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+        const days = doc.querySelector<HTMLUListElement>("ul[data-archive-days]");
+        if (!days) throw new Error("Missing month directory");
+        return days;
+      }).catch(error => {
+        months.delete(url);
+        throw error;
+      });
+      months.set(url, pending);
+    }
+    return pending;
+  }
+
+  for (const list of document.querySelectorAll<HTMLElement>("[data-deferred-month]")) {
+    const month = list.parentElement as HTMLDetailsElement;
+    month.addEventListener("toggle", async () => {
+      const url = list.dataset.deferredMonth;
+      if (!month.open || !url) return;
+      try {
+        const days = await loadMonth(url);
+        if (!list.hasAttribute("data-deferred-month")) return;
+        list.append(...document.importNode(days, true).children);
+        delete list.dataset.deferredMonth;
+      } catch {
+        // The fallback opens a report with its complete month already rendered.
+      }
+    });
+  }
+</script>

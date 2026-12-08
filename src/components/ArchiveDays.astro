@@ -1,0 +1,14 @@
+---
+import {href} from "../data/navigation.mjs";
+const {year, month, current, expandCurrent = true} = Astro.props;
+---
+<ul data-archive-days>
+ {month.days.map(day => <li>
+  <details class="archive-day" open={expandCurrent && day.open}>
+   <summary aria-label={`${year} 年 ${month.month} 月 ${day.day} 日`}>{day.day} 日</summary>
+   <ul class="archive-pages">
+    {day.pages.map(page => <li><a href={href(page.slug)} aria-current={current===page.slug?"page":undefined}>{page.kind==="day"?"本期概览":page.title}</a></li>)}
+   </ul>
+  </details>
+ </li>)}
+</ul>
