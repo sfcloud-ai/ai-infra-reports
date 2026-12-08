@@ -1,0 +1,13 @@
+---
+import ArchiveDays from "../../components/ArchiveDays.astro";
+import {localizedGroups} from "../../data/navigation.mjs";
+export function getStaticPaths() {
+  return localizedGroups("").flatMap(year => year.months.map(month => ({
+    params: {month: year.year + "-" + month.month},
+    props: {year: year.year, month},
+  })));
+}
+const {year, month} = Astro.props;
+---
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="robots" content="noindex" /><title>{year} 年 {month.month} 月报告目录</title></head>
+<body data-pagefind-ignore="all"><ArchiveDays year={year} month={month} expandCurrent={false} /></body></html>

@@ -9,7 +9,7 @@
   "scripts": {
     "prepare:content": "node scripts/prepare-content.mjs",
     "prebuild": "npm run prepare:content && astro sync --force",
-    "build": "astro build && pagefind --site dist && node scripts/check-output.mjs dist",
+    "build": "astro build && pagefind --site dist && node scripts/check-output.mjs dist && node scripts/check-navigation.mjs dist",
     "preview": "astro preview --host 127.0.0.1",
     "test": "node --test --test-concurrency=2 tests/*.test.mjs",
     "fixtures": "node scripts/make-fixtures.mjs",
