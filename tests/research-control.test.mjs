@@ -15,6 +15,7 @@ import {join} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
+import {Worker} from 'node:worker_threads';
 import {REQUIRED_RESEARCH_CHECKS} from '../scripts/research-coverage.mjs';
 import {DISCOVERY_CHECKS,DISCOVERY_CONTRACT} from '../scripts/research-discovery.mjs';
 import {auditBudget,LAYERED_BUDGET_POLICY} from '../scripts/research-budget.mjs';
@@ -2599,16 +2600,48 @@ test('direct '+format+' cannot settle measured work without its consumed host gr
  }finally{s.close();}
 });
 }
-for(const briefPin of ['legacy','c5083082f55b42caf8ad0fd81592def427c3cdbd','33727aae8f8a1ad1e1589f8b1516add1334c8458']){
-test('opted-in Editor settles once using the exact host clock pair from the original request ('+briefPin+')',async()=>{
+// Independent SQLite connections start together against the same durable operation.
+async function raceEditorDispatch(file,attempts){
+ const barrier=new SharedArrayBuffer(4),signal=new Int32Array(barrier);
+ let ready=0;
+ const worker=`
+  import {parentPort,workerData as d} from 'node:worker_threads';
+  import {HandoffState,handoffScope} from ${JSON.stringify(new URL('../scripts/handoff-state.mjs',import.meta.url).href)};
+  import {consumeDirectDispatch} from ${JSON.stringify(new URL('../scripts/research-control.mjs',import.meta.url).href)};
+  const s=new HandoffState(d.file,handoffScope(d.config)),signal=new Int32Array(d.barrier);
+  parentPort.postMessage('ready');
+  Atomics.wait(signal,0,0,10000);
+  try{parentPort.postMessage(consumeDirectDispatch(s.db,d.config,d.args,d.clock));}
+  catch(error){parentPort.postMessage({error:error.researchControlCode??error.message});}
+  finally{s.close();}
+ `;
+ return Promise.all(attempts.map(([args,clock])=>new Promise((resolve,reject)=>{
+  const child=new Worker(new URL('data:text/javascript,'+encodeURIComponent(worker)),{workerData:{file,config,args,clock,barrier}});
+  let result;
+  child.on('message',message=>{
+   if(message!=='ready')result=message;
+   else if(++ready===attempts.length){Atomics.store(signal,0,1);Atomics.notify(signal,0);}
+  });
+  child.on('error',reject);
+  child.on('exit',code=>code||!result?reject(Error('Dispatch worker failed: '+code)):resolve(result));
+ })));
+}
+const productionBrief='33727aae8f8a1ad1e1589f8b1516add1334c8458';
+for(const [briefPin,recovery] of [['legacy'],['c5083082f55b42caf8ad0fd81592def427c3cdbd'],[productionBrief],
+ [productionBrief,'same owner'],[productionBrief,'after takeover'],[productionBrief,'closing usable window'],
+ [productionBrief,'original v3 deadline']]){
+test('opted-in Editor settles once using its exact host clock pair ('+(recovery??briefPin)+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
  const {HOSTED_EDITOR_CLOCK_INPUT,HOSTED_EDITOR_CLOCK_SHA256,HOSTED_EDITOR_CLOCK_BRIEF_SHA}=await import('../scripts/repository-research-inputs.mjs');
- const s=setup();
+ const dir=recovery?await mkdtemp(join(tmpdir(),'editor-recovery-')):null;
+ const file=dir?join(dir,'ledger.sqlite'):':memory:',s=setup(file);
  try{
   installResearchRecovery(s.db,'hosted editor clock test');
-  const plan=JSON.parse(layeredPlan());
+  const inherited=recovery==='original v3 deadline';
+  const plan=JSON.parse(inherited?repositoryPlan:layeredPlan());
   plan.files[HOSTED_EDITOR_CLOCK_INPUT]=HOSTED_EDITOR_CLOCK_SHA256;
   plan.model_stages=['research','editor','review'];
+  if(recovery)plan.limits.max_attempts_per_model=1;
   const direct=(c,t)=>executeDirectResearchControl(s.db,config,Buffer.from(JSON.stringify(c)),t);
   const fabricated=Buffer.from(JSON.stringify(plan)).toString('base64');
   assert.equal(direct(command('claim',{plan_base64:fabricated}),now).code,'plan_repository_inputs');
@@ -2621,8 +2654,8 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
   const frozen=direct(command('inputs',{},claimed.run),now);
   assert.equal(frozen.status,'committed',frozen.code);
   let run=frozen.run;
-  const auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
-  const op=source('editor','model'),scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
+  let auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
+  const op={...source('editor','model'),max_seconds:['same owner','after takeover'].includes(recovery)?900:180},scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
   assert.equal(direct(command('reserve',{operations:[op]},run),now).code,'direct_editor_clock_plan_required');
   assert.equal(direct(command('reserve',{operations:[op],editor_clock_version:1},run),now).code,
    'direct_editor_requires_settled_research');
@@ -2642,16 +2675,71 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
    archive_sha256:packed.archive_sha256,file_sha256:packed.result_sha256,native_result:null},researchGrant.run),now);
   assert.equal(completed.status,'committed',completed.code);
   run=completed.run;
-  const reserve=command('reserve',{operations:[op],editor_clock_version:1},run);
-  const grant=direct(reserve,now);
+  let reserve=command('reserve',{operations:[op],editor_clock_version:1},run);
+  let grant=direct(reserve,now),clock=now;
   assert.equal(grant.direct_grant.editor_clock_version,1);
-  const claim={id,command_id:reserve.command_id,operation_id:op.operation_id,
-   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256};
-  assert.throws(()=>consumeDirectDispatch(s.db,config,claim,now+1),/direct_editor_clock_client_required/);
-  const dispatch=consumeDirectDispatch(s.db,config,{...claim,editor_clock_version:1},now+1);
+  const identity=()=>({id,command_id:reserve.command_id,operation_id:op.operation_id,
+   receipt_hash:researchCommandReceipt(s.db,id,reserve.command_id).original_grant_receipt_sha256});
+  const old={...identity(),editor_clock_version:1};
+  const recoveryArgs={operation_id:op.operation_id,original_command_id:reserve.command_id,input_sha256:op.input_sha256};
+  const attempt=(args,at,current=grant.run)=>direct(command('recover_editor',args,current,current.owner_id),at);
+  assert.equal(attempt(recoveryArgs,now+1).code,'editor_recovery_grant_live');
+  let dispatch;
+  if(recovery){
+   const original=researchCommandReceipt(s.db,id,reserve.command_id);
+   clock=recovery==='after takeover'?now+3600000:now+61000;
+   if(inherited||recovery==='closing usable window')clock=grant.direct_grant.dispatch_deadline_ms-(inherited?200000:230000);
+   run=grant.run;
+   if(inherited||recovery==='closing usable window'){
+    const reclaim=direct(command('claim',{plan_base64:base64},run),clock);
+    assert.equal(reclaim.status,'claimed',reclaim.code);
+    run=reclaim.run;
+    auth={...auth,epoch:run.epoch};
+   }
+   if(recovery==='after takeover'){
+    const closing=grant.direct_grant.dispatch_deadline_ms-500;
+    const ending=direct(command('claim',{plan_base64:base64},run,ownerB),closing);
+    assert.equal(ending.status,'claimed',ending.code);
+    const denied=attempt(recoveryArgs,closing+1,ending.run);
+    assert.equal(denied.code,'editor_recovery_window_too_short');
+    assert.deepEqual(denied.run,ending.run);
+    const takeover=direct(command('claim',{plan_base64:base64},ending.run,ownerB),clock);
+    assert.equal(takeover.status,'claimed',takeover.code);
+    run=takeover.run;
+    auth={...auth,owner_id:ownerB,epoch:run.epoch};
+   }
+   assert.equal(attempt({...recoveryArgs,input_sha256:'0'.repeat(64)},clock,run).code,'editor_recovery_input');
+   assert.equal(attempt({...recoveryArgs,original_command_id:researchCommand.command_id},clock,run).code,'editor_recovery_original_grant');
+   reserve=command('recover_editor',recoveryArgs,run,auth.owner_id);
+   grant=direct(reserve,clock);
+   assert.equal(grant.status,'committed',grant.code);
+   assert.equal(grant.direct_grant.replaces_command_id,old.command_id);
+   if(inherited)assert.equal(grant.direct_grant.dispatch_deadline_ms,now+plan.limits.total_budget_seconds*1000);
+   assert.equal(grant.run.charged_seconds,run.charged_seconds);
+   assert.equal(grant.run.checkpoint_hash,run.checkpoint_hash);
+   assert.equal(grant.run.inputs_hash,run.inputs_hash);
+   assert.equal(s.db.prepare("SELECT count(*) n FROM research_control_ops WHERE operation_key='editor'").get().n,1);
+   assert.deepEqual(researchCommandReceipt(s.db,id,old.command_id),original);
+   assert.equal(direct(reserve,clock+1).dispatch_granted,false);
+   assert.equal(attempt(recoveryArgs,clock+1).code,'editor_recovery_already_recovered');
+   if(recovery==='after takeover'){
+    const oldSettle=direct(command('settle',unknown(op.operation_id),{...grant.run,epoch:1},ownerA),clock+1);
+    assert.equal(oldSettle.code,'owner_fenced');
+   }
+   const fresh={...identity(),editor_clock_version:1};
+   const raced=await raceEditorDispatch(file,[[old,now+2],[fresh,clock+2],[fresh,clock+3]]);
+   assert.equal(raced[0].error,'direct_editor_grant_superseded');
+   assert.equal(raced.slice(1).filter(entry=>entry.status==='dispatch_consumed').length,1);
+   assert.equal(raced.slice(1).filter(entry=>entry.error==='direct_dispatch_consumed').length,1);
+   dispatch=raced.find(entry=>entry.status==='dispatch_consumed');
+  }else{
+   assert.throws(()=>consumeDirectDispatch(s.db,config,identity(),now+1),/direct_editor_clock_client_required/);
+   dispatch=consumeDirectDispatch(s.db,config,old,now+1);
+   assert.equal(attempt(recoveryArgs,now+61000).code,'editor_recovery_execution_recorded');
+  }
   const secret='c'.repeat(64);
   // The two machines' wall clocks are independent.
-  const began=new Date(now-15000).toISOString(),ended=new Date(now-14000).toISOString();
+  const began=new Date(clock-15000).toISOString(),ended=new Date(clock-14000).toISOString();
   const first={...scope,clock:'node_hrtime_v1',host_clock_version:1,execution_sha256:digest(secret),
    grant_command_id:reserve.command_id,grant_revision:grant.run.revision,epoch:grant.run.epoch,
    input_sha256:op.input_sha256,reserved_seconds:op.max_seconds,native_dispatch:dispatch,
@@ -2674,20 +2762,21 @@ test('opted-in Editor settles once using the exact host clock pair from the orig
    head=digest(wire);
    assert.equal(receiveDirectResearchArchive(s.db,config,auth,head,wire,t).hash,head);
    return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
-    archive_sha256:head,file_sha256:digest(stage),native_result:null},grant.run),t+1);
+    archive_sha256:head,file_sha256:digest(stage),native_result:null},grant.run,auth.owner_id),t+1);
   };
-  assert.equal(commit('start',startBytes,now+10).dispatch_granted,false);
-  assert.equal(finishAttempt(pair,now+12).code,'direct_editor_clock_binding');
-  assert.equal(finishAttempt(pair,now+14,'failed').code,'direct_editor_clock_binding');
-  assert.equal(commit('finish',finishBytes,now+1010).dispatch_granted,false);
-  assert.equal(finishAttempt([pair[0],['finish.json',Buffer.concat([finishBytes,Buffer.from(' ')])]],now+1012).code,'direct_editor_clock_binding');
-  const valid=finishAttempt(pair,now+1014);
+  assert.equal(commit('start',startBytes,clock+10).dispatch_granted,false);
+  if(!recovery)assert.equal(attempt(recoveryArgs,clock+61000).code,'editor_recovery_execution_recorded');
+  assert.equal(finishAttempt(pair,clock+12).code,'direct_editor_clock_binding');
+  assert.equal(finishAttempt(pair,clock+14,'failed').code,'direct_editor_clock_binding');
+  assert.equal(commit('finish',finishBytes,clock+1010).dispatch_granted,false);
+  assert.equal(finishAttempt([pair[0],['finish.json',Buffer.concat([finishBytes,Buffer.from(' ')])]],clock+1012).code,'direct_editor_clock_binding');
+  const valid=finishAttempt(pair,clock+1014);
   assert.equal(valid.status,'committed',valid.code);
   assert.equal(valid.run.charged_seconds,2);
   const repeated=direct(command('settle',{operation_id:op.operation_id,outcome:'unknown',elapsed_seconds:null,
-   archive_sha256:null,file_sha256:null,native_result:null},valid.run),now+1016);
+   archive_sha256:null,file_sha256:null,native_result:null},valid.run,auth.owner_id),clock+1016);
   assert.equal(repeated.code,'operation_unsettled');
- }finally{s.close();}
+ }finally{s.close();if(dir)await rm(dir,{recursive:true,force:true});}
 });
 }
 

@@ -356,7 +356,7 @@ export async function directClient(host,args,request=sshDirectRequest,monotonic=
   const body=await boundedFile(first,4096),command=JSON.parse(body);
   need(command.request_id===id&&UUID.test(command.command_id??''),'direct_control_binding');
   need(command.action!=='resume','direct_resume_requires_verified_recovery');
-  if(command.action==='reserve')need(isAbsolute(second??''),'direct_dispatch_timing_path_required');
+  if(['reserve','recover_editor'].includes(command.action))need(isAbsolute(second??''),'direct_dispatch_timing_path_required');
   const f=second?await open(second,'wx',0o600):null;
   let releaseTiming=false;
   try{

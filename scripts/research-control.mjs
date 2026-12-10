@@ -14,8 +14,9 @@ import {isDeepStrictEqual} from 'node:util';
 import {digest,REPOSITORY} from './archive.mjs';
 import {canonicalRequestDate,reportDate,requireThat,decodeBundle,requireReportEventKeyIntake} from './report-handoff.mjs';
 import {selectDirectResearchArchiveInTransaction,directResearchArchiveRun,assertResearchArchive,decodeResearchArchive,pendingHostCompletion,validPublisherSource} from './research-archive.mjs';
-import {DIRECT_EDITOR_CLOCK_VERSION,editorClockSettlement} from './editor-clock.mjs';
+import {DIRECT_EDITOR_CLOCK_VERSION,EDITOR_RECOVERY_ACTION,editorClockId,editorClockSettlement} from './editor-clock.mjs';
 export const DIRECT_EDITOR_CLOCK_RUNTIME_VERSION=1;
+export const DIRECT_EDITOR_RECOVERY_VERSION=1;
 import {handoffScope,scopeDigest} from './handoff-state.mjs';
 import {repositoryResearchInputs,repositoryResearchInputsHash,REPOSITORY_RESEARCH_INPUTS_VERSION,hostedEditorClockPlan} from './repository-research-inputs.mjs';
 import {requiredCoverageValid} from './research-coverage.mjs';
@@ -136,7 +137,7 @@ export function migrateResearchControl(db,c,reference){
 export function decodeResearchControl(bytes){
  need(Buffer.isBuffer(bytes)&&bytes.length>0&&'!ai-research control v2 '.length+bytes.toString('base64').length<=5000,'control_wire_limit_split_reservations_or_reduce_plan');
  let c;try{c=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));}catch{refuse('control_json');}
- need(exact(c,'schema_version,command_id,request_id,action,owner_id,epoch,expected_revision,args')&&c.schema_version==='research_control_v2'&&string(c.command_id,UUID)&&typeof c.request_id==='string'&&/^morning-\d{8}-r1$/.test(c.request_id)&&['claim','renew','inputs','checkpoint','reserve','resume','settle','permit','page_begin','page_permit','recovery_grant','status','status_part','upload_status','receipt','archive_recovery_status','archive_recovery_begin','archive_recovery_chunk','archive_recovery_commit'].includes(c.action)&&integer(c.epoch,0,1000000)&&integer(c.expected_revision,0,10000000)&&c.args&&typeof c.args==='object'&&!Array.isArray(c.args),'control_identity');
+ need(exact(c,'schema_version,command_id,request_id,action,owner_id,epoch,expected_revision,args')&&c.schema_version==='research_control_v2'&&string(c.command_id,UUID)&&typeof c.request_id==='string'&&/^morning-\d{8}-r1$/.test(c.request_id)&&['claim','renew','inputs','checkpoint','reserve',EDITOR_RECOVERY_ACTION,'resume','settle','permit','page_begin','page_permit','recovery_grant','status','status_part','upload_status','receipt','archive_recovery_status','archive_recovery_begin','archive_recovery_chunk','archive_recovery_commit'].includes(c.action)&&integer(c.epoch,0,1000000)&&integer(c.expected_revision,0,10000000)&&c.args&&typeof c.args==='object'&&!Array.isArray(c.args),'control_identity');
  canonicalRequestDate(c.request_id);
  need(['status','status_part','upload_status','receipt','archive_recovery_status'].includes(c.action)?c.owner_id===null:string(c.owner_id,UUID),'control_owner');return c;
 }
@@ -880,11 +881,12 @@ function apply(db,c,now,config,commandHash,direct=false){
  need(!run||isRepositoryResearchPlan(JSON.parse(Buffer.from(run.plan))),'retired_plan_read_only');
  if(c.action==='settle')need(exact(c.args,'operation_id,outcome,elapsed_seconds,archive_sha256,file_sha256,native_result')&&string(c.args.operation_id,UUID)&&['acknowledged','unknown'].includes(c.args.outcome),'settle_fields');
  if(c.action==='settle'&&run&&run.revision===c.expected_revision){
-  const original=db.prepare('SELECT owner_id,epoch FROM research_control_ops WHERE request_id=? AND operation_id=?').get(c.request_id,c.args.operation_id??'');
+  const original=db.prepare('SELECT owner_id,epoch,kind,operation_key FROM research_control_ops WHERE request_id=? AND operation_id=?').get(c.request_id,c.args.operation_id??'');
   const resumed=db.prepare("SELECT 1 FROM research_control_commands WHERE request_id=? AND json_extract(result,'$.dispatch_granted')=1 AND json_extract(result,'$.run.owner_id')=? AND json_extract(result,'$.run.epoch')=? AND EXISTS(SELECT 1 FROM json_each(result,'$.operations') WHERE json_extract(value,'$.operation_id')=?)").get(c.request_id,c.owner_id,c.epoch,c.args.operation_id);
   // Every committed grant retains its executor in the immutable command
   // result. A later takeover cannot erase a resumed executor's late evidence.
-  if(!(original&&original.owner_id===c.owner_id&&original.epoch===c.epoch)&&!resumed)owner(run,c,now);
+  const recovered=original?.kind==='model'&&original.operation_key==='editor'&&recoveredEditorGrant(db,c.request_id,c.args.operation_id);
+  if(!(original&&original.owner_id===c.owner_id&&original.epoch===c.epoch)&&(!resumed||recovered))owner(run,c,now);
  }else owner(run,c,now);
  const plan=JSON.parse(Buffer.from(run.plan));const budget=effectiveResearchBudget(db,run,plan,now,cache);let grants=[],recovery=null,publicationCapabilities={},settlementCapabilities={};
  if(['archive_recovery_begin','archive_recovery_chunk','archive_recovery_commit'].includes(c.action)){
@@ -971,6 +973,47 @@ function apply(db,c,now,config,commandHash,direct=false){
    grants.push({operation_id:op.operation_id,kind:op.kind,key:op.key,input_sha256:op.input_sha256});
   }
   db.prepare('UPDATE research_control_runs SET charged_seconds=? WHERE request_id=?').run(run.charged_seconds,c.request_id);
+ }else if(c.action===EDITOR_RECOVERY_ACTION){
+  need(direct&&hostedEditorClockPlan(plan),'editor_recovery_direct_only');
+  const {operation_id,original_command_id,input_sha256}=c.args;
+  need(exact(c.args,'operation_id,original_command_id,input_sha256')&&string(operation_id,UUID)&&
+   string(original_command_id,UUID)&&string(input_sha256,HASH),'editor_recovery_fields');
+  const op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(c.request_id,operation_id);
+  need(op?.kind==='model'&&op.operation_key==='editor'&&op.phase==='intent'&&op.elapsed_seconds===null&&
+   op.result_archive===null&&op.result_file===null&&op.native_result===null,'editor_recovery_original_intent');
+  need(op.input_hash===input_sha256,'editor_recovery_input');
+  need(!recoveredEditorGrant(db,c.request_id,operation_id),'editor_recovery_already_recovered');
+  const row=db.prepare('SELECT hash,bytes,result FROM research_control_commands WHERE request_id=? AND command_id=?')
+   .get(c.request_id,original_command_id);
+  const original=row&&JSON.parse(Buffer.from(row.bytes)),receipt=row&&JSON.parse(row.result);
+  const reserved=original?.args?.operations?.[0],member=receipt?.operations?.[0],grant=receipt?.direct_grant;
+  need(original?.action==='reserve'&&original.request_id===c.request_id&&original.command_id===original_command_id&&
+   row.hash===digest(row.bytes)&&receipt.command_sha256===row.hash&&receipt.status==='committed'&&
+   receipt.command_id===original_command_id&&receipt.request_id===c.request_id&&receipt.dispatch_granted===true&&
+   grant?.transport==='t4_direct_control_v1'&&grant.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION&&
+   original.args.operations.length===1&&receipt.operations?.length===1&&reserved.operation_id===operation_id&&
+   reserved.kind===op.kind&&reserved.key===op.operation_key&&reserved.input_sha256===op.input_hash&&
+   reserved.max_seconds===op.reserved_seconds&&JSON.stringify(reserved.input)===op.input&&
+   member.operation_id===operation_id&&member.kind===op.kind&&member.key===op.operation_key&&member.input_sha256===input_sha256&&
+   receipt.run.owner_id===op.owner_id&&receipt.run.epoch===op.epoch&&receipt.run.plan_hash===run.plan_hash&&
+   receipt.run.inputs_hash===run.inputs_hash&&receipt.run.checkpoint_hash===run.checkpoint_hash,'editor_recovery_original_grant');
+  const issued=Math.round(Number(grant.issued_at)*1000);
+  need(now>=Math.min(issued+60000,grant.dispatch_deadline_ms,receipt.run.lease_until),'editor_recovery_grant_live');
+  const clock=db.prepare('SELECT 1 FROM research_control_commands WHERE request_id=? AND command_id IN (?,?)');
+  need(!directDispatchRecorded(db,operation_id)&&!clock.get(c.request_id,editorClockId(operation_id,'start'),editorClockId(operation_id,'finish')),
+   'editor_recovery_execution_recorded');
+  const scope=activePageResearch(db,run,plan);
+  need(run.permit===null&&scope.active&&pageModelKeyAllowed(scope,'editor')&&(!budget||budget.window.active),'research_continuation_not_due');
+  const deadline=budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000;
+  const requiredMs=Math.min(LEASE_MS,Math.max(60000,op.reserved_seconds*1000));
+  need(deadline-now>=requiredMs,'editor_recovery_window_too_short');
+  if(budget){
+   const windowStart=budget.window.start??budget.window.window_start??budget.window.not_before;
+   recordResearchRecoveryOperation(db,{operation_id,request_id:c.request_id,grant_id:budget.grant_id,window_start:windowStart},now);
+  }
+  // Moving the original intent keeps its accounting row and successful-attempt limit.
+  db.prepare('UPDATE research_control_ops SET owner_id=?,epoch=? WHERE operation_id=?').run(c.owner_id,c.epoch,operation_id);
+  grants=[member];
  }else if(c.action==='resume'){
   need(exact(c.args,'operation_id')&&string(c.args.operation_id,UUID),'resume_fields');
   const op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(c.request_id,c.args.operation_id);
@@ -1088,7 +1131,9 @@ function apply(db,c,now,config,commandHash,direct=false){
  const directGrant=direct&&grants.length?{
   transport:'t4_direct_control_v1',issued_at:(now/1000).toFixed(6),
   ...(grants.some(op=>op.kind==='source')?{source_dispatch_version:DIRECT_SOURCE_DISPATCH_VERSION}:{}),
-  ...(c.action==='reserve'&&c.args.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION?{editor_clock_version:DIRECT_EDITOR_CLOCK_VERSION}:{}),
+  ...(c.action===EDITOR_RECOVERY_ACTION||(c.action==='reserve'&&c.args.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION)?
+   {editor_clock_version:DIRECT_EDITOR_CLOCK_VERSION}:{}),
+  ...(c.action===EDITOR_RECOVERY_ACTION?{replaces_command_id:c.args.original_command_id}:{}),
   dispatch_deadline_ms:grants.some(op=>op.kind!=='native')?(budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000):lease
  }:null;
  return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,...(directGrant?{direct_grant:directGrant}:{}),...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};
@@ -1103,6 +1148,14 @@ export function researchCommandReceipt(db,id,commandId){
  return {status:prior?'observed':'not_found',original_command_id:commandId,original_hash:prior?.hash??null,
   original_result:original?{...original,dispatch_granted:false}:null,
   ...(directGrant?{original_grant_receipt_sha256:digest(JSON.stringify({type:'control_observed',result:original})+'\n')}:{})};
+}
+function recoveredEditorGrant(db,id,operation){
+ return db.prepare(`SELECT command_id FROM research_control_commands WHERE request_id=?
+  AND json_extract(result,'$.direct_grant.replaces_command_id') IS NOT NULL
+  AND json_extract(result,'$.operations[0].operation_id')=? LIMIT 1`).get(id,operation);
+}
+function isDirectDispatchGrant(action,kind,key){
+ return action==='reserve'||action===EDITOR_RECOVERY_ACTION&&kind==='model'&&key==='editor';
 }
 function directSourcePreparation(db,operation){
  const entry=db.prepare('SELECT request_id,bytes,result FROM research_control_commands WHERE command_id=?').get(operation);
@@ -1123,7 +1176,7 @@ function consumedDirectWork(db,run,op,result){
   if(!row)return false;
   const command=JSON.parse(Buffer.from(row.bytes)), receipt=JSON.parse(row.result);
   const reservation=read.get(run.request_id,command.command_id);
-  if(!reservation||JSON.parse(Buffer.from(reservation.bytes)).action!=='reserve')return false;
+  if(!reservation||!isDirectDispatchGrant(JSON.parse(Buffer.from(reservation.bytes)).action,op.kind,op.operation_key))return false;
   const grant=JSON.parse(reservation.result);
   const expectedHash=digest(JSON.stringify({type:'control_observed',result:grant})+'\n');
   const sourceVersion=grant.direct_grant?.source_dispatch_version;
@@ -1189,11 +1242,13 @@ export function consumeDirectDispatch(db,config,{id,command_id,operation_id,rece
  try{
   const original=db.prepare('SELECT bytes,result FROM research_control_commands WHERE request_id=? AND command_id=?').get(id,command_id);
   const grant=original&&JSON.parse(original.result);
-  need(grant&&JSON.parse(Buffer.from(original.bytes)).action==='reserve'&&grant.dispatch_granted===true&&
+  const member=grant?.operations?.find(o=>o.operation_id===operation_id);
+  need(grant&&isDirectDispatchGrant(JSON.parse(Buffer.from(original.bytes)).action,member?.kind,member?.key)&&grant.dispatch_granted===true&&
    grant.direct_grant?.transport==='t4_direct_control_v1'&&
    digest(JSON.stringify({type:'control_observed',result:grant})+'\n')===receipt_hash,'direct_dispatch_grant');
   need(grant.direct_grant.editor_clock_version===editor_clock_version,'direct_editor_clock_client_required');
-  const member=grant.operations.find(o=>o.operation_id===operation_id);
+  const recovered=member?.kind==='model'&&member.key==='editor'&&recoveredEditorGrant(db,id,operation_id);
+  need(!recovered||recovered.command_id===command_id,'direct_editor_grant_superseded');
   const run=load(db,id),op=db.prepare('SELECT * FROM research_control_ops WHERE request_id=? AND operation_id=?').get(id,operation_id);
   const expiring=operation==='source-expiry';
   need(member&&run&&op?.phase==='intent'&&['source','model'].includes(op.kind)&&member.kind===op.kind&&

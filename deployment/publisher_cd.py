@@ -1092,6 +1092,7 @@ REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
 DIRECT_PUBLICATION_BASE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_BASE_RUNTIME_VERSION!==1)throw Error('direct_publication_base_requires_compatible_release');"
+DIRECT_EDITOR_RECOVERY_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_RECOVERY_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_PINS = (
     "const clockPins=await import('./scripts/repository-research-inputs.mjs');"
@@ -1194,6 +1195,7 @@ def runtime_probe_script(database, copied):
         needs_direct_dispatch = direct_dispatch_runtime_required(isolated)
         needs_direct_source_dispatch = direct_source_dispatch_runtime_required(isolated)
         needs_editor_clock = editor_clock_runtime_required(isolated)
+        needs_editor_recovery = editor_recovery_runtime_required(isolated)
         needs_report_event_keys = report_event_key_runtime_required(isolated)
         needs_report_parts = isolated.execute("SELECT 1 FROM sqlite_master WHERE name='research_control_report_parts'").fetchone() is not None
         needs_archive_recovery = archive_recovery_runtime_required(isolated)
@@ -1220,6 +1222,8 @@ def runtime_probe_script(database, copied):
         script += DIRECT_SOURCE_DISPATCH_CAPABILITY
     if needs_editor_clock:
         script += DIRECT_EDITOR_CLOCK_CAPABILITY
+    if needs_editor_recovery:
+        script += DIRECT_EDITOR_RECOVERY_CAPABILITY
     if needs_direct_gate:
         script += DIRECT_PUBLICATION_GATE_CAPABILITY
     if needs_direct_base:
@@ -1366,6 +1370,13 @@ def editor_clock_runtime_required(db):
     return db.execute("""SELECT 1 FROM research_control_commands
         WHERE json_extract(result,'$.direct_grant.editor_clock_version') IS NOT NULL
         OR json_extract(result,'$.status')='editor_clock_committed' LIMIT 1""").fetchone() is not None
+
+
+def editor_recovery_runtime_required(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_control_commands'").fetchone():
+        return False
+    return db.execute("""SELECT 1 FROM research_control_commands
+        WHERE json_extract(result,'$.direct_grant.replaces_command_id') IS NOT NULL LIMIT 1""").fetchone() is not None
 
 
 def _approved_json(blob, maximum, *, encoded=False):
@@ -1659,8 +1670,10 @@ def _tick(config):
         dispatch_guard = direct_dispatch_runtime_required(source)
         source_dispatch_guard = direct_source_dispatch_runtime_required(source)
         editor_clock_guard = editor_clock_runtime_required(source)
+        editor_recovery_guard = editor_recovery_runtime_required(source)
         report_event_key_guard = report_event_key_runtime_required(source)
-    if direct_guard or direct_revision_guard or dispatch_guard or source_dispatch_guard or editor_clock_guard or report_event_key_guard:
+    if (direct_guard or direct_revision_guard or dispatch_guard or source_dispatch_guard or
+            editor_clock_guard or editor_recovery_guard or report_event_key_guard):
         rollback = Path(config["base"]) / "releases" / current
         try:
             capability = DIRECT_RESEARCH_CAPABILITY if direct_guard else ""
@@ -1672,6 +1685,8 @@ def _tick(config):
                 capability += DIRECT_SOURCE_DISPATCH_CAPABILITY
             if editor_clock_guard:
                 capability += DIRECT_EDITOR_CLOCK_CAPABILITY
+            if editor_recovery_guard:
+                capability += DIRECT_EDITOR_RECOVERY_CAPABILITY
             if report_event_key_guard:
                 capability += REPORT_EVENT_KEY_CAPABILITY
             container(config, rollback, ["/node/bin/node", "--input-type=module", "-e", capability],

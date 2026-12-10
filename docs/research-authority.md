@@ -261,6 +261,7 @@ use the current owner and revision. Every command is committed once by UUID.
 | `checkpoint` | stored new-output `archive_sha256` |
 | `reserve` | `operations`, one to eight |
 | `resume` | original `operation_id` |
+| `recover_editor` | original `operation_id`, `original_command_id`, and frozen `input_sha256` (T4 direct only) |
 | `settle` | `operation_id`, `outcome`, `elapsed_seconds`, `archive_sha256`, `file_sha256`, `native_result` |
 | `permit` | stored `archive_sha256`, `bundle_sha256`, `audit_sha256` |
 
@@ -353,6 +354,22 @@ same operation only when its complete grant history proves no effective grant
 entered sending. A withheld ready grant or a sent expired observation can be
 replaced atomically for the current owner, preserving input, operation ID and
 budget. A sent, sending or unknown effective grant requires reconciliation.
+
+For a direct hosted Editor grant that expired before dispatch, check the
+original grant, operation and hosted clock on T4. Wait for the original Editor
+to confirm its listener is armed before asking the current owner to send
+`recover_editor` through the existing `control` command with a new timing
+file. An expired lease uses the normal same-request takeover first.
+
+The host can replace the grant once under its existing write lock, only for the
+unchanged Editor input and request checkpoint. It keeps the same operation,
+reservation and old receipt. A dispatch, clock record or settled result blocks
+recovery. A lost recovery reply is reconciled by reading the original command;
+replaying or resubmitting it does not issue another grant. The fresh 60-second
+grant must be delivered directly to the waiting Editor. If the current window
+is too short, the host leaves recovery available for the next eligible window.
+A v3 run keeps its original deadline. Later dates use their own requests and budgets.
+
 
 If a cloud process disappears after a ticket or POST grant, first inspect the
 original operation and original Slack file. A lost signed URL or a missing

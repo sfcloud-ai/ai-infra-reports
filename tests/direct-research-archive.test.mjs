@@ -255,7 +255,7 @@ for(const continuation of [false,true])test('model stage binds frozen input and 
  }finally{await rm(temp,{recursive:true,force:true});}
 });
 
-test('reserve releases its timing lock only for a confirmed pre-start transport rejection',async()=>{
+for(const action of ['reserve','recover_editor'])test(action+' releases its timing lock only for a confirmed pre-start transport rejection',async()=>{
  const {directClient}=await import('../scripts/direct-research-client.mjs');
  const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises');
  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
@@ -265,7 +265,8 @@ test('reserve releases its timing lock only for a confirmed pre-start transport 
  const unknown={status:'not_confirmed',code:'direct_result_unknown'};
  const args=['control',id,commandFile,timing];
  try{
-  await writeFile(commandFile,JSON.stringify({request_id:id,command_id:owner,action:'reserve'}));
+  await writeFile(commandFile,JSON.stringify({request_id:id,command_id:owner,action}));
+  await assert.rejects(directClient('isolated-t4',args.slice(0,-1),async()=>assert.fail('Missing timing file must not dispatch')),/direct_dispatch_timing_path_required/);
   assert.deepEqual(await directClient('isolated-t4',args,async()=>busy),busy);
   await assert.rejects(readFile(timing),{code:'ENOENT'});
   assert.deepEqual(await directClient('isolated-t4',args,async()=>unknown),unknown);
