@@ -1,0 +1,153 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-11",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-11",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与文章时点有缺口，智谱博客404，具身目录未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜混合模型跨流水线怎样交接 KV 与循环状态",
+      "summary": "vLLM 放开 NIXL pull 的部分混合流水线配置。单 B300 节点上，两组读取均成功，逐 token 比对仍需按并行配置分别看。",
+      "sha256": "1ad6115afceb91c078583c128cadb96098a25e505917e2b973bdd1b39656a336"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜GB300 的词表分片与 H200 的专家计算",
+      "summary": "SGLang 分别优化词表投影和 GDN 验证。vLLM 的 Ergo 测试显示，H200 上更换专家后端的收益随并发变化。",
+      "sha256": "7565f859b0ed5e11ef964d0d41cacaf0671a7160554f135535beef79963ebad9"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜Mamba2 将循环状态压到 8 位后能多接多少请求",
+      "summary": "vLLM 增加 INT8 与 FP8 状态缓存。早期 GB300 实验中并发容量上升，解码吞吐的变化小得多。",
+      "sha256": "2b46d800cdeb3d9e3205f10876dfd4c6a795ad61d2013402f602d61d91e97775"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜两项实机研究怎样使用示范和历史数据",
+      "summary": "72 小时回看 DEPO 与 Atom-0.5。区分实验室任务成功率、训练数据时长和工厂节拍。",
+      "sha256": "b97ef2cd5b1f660dcffa08a7203f649c43e12adf85146592479440f8fe965f8f"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜ZAYA 扩散推理配方已合入，实现仍在评审",
+      "summary": "ZAYA1.5-8B-Diffusion 的厂商模型卡区分总参数与激活参数。运行配方、预览镜像和框架代码各有适用范围。",
+      "sha256": "cc3f896e57e0be8d9fac2c95813fa9396e44fb2602709aa9c1740753a241abaf"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜DeepInfer 修订离线计分，三仓分项核查",
+      "summary": "DeepInfer 明确未完成轨迹和判分解析率的处理。vLLM、SGLang 的状态传输与算子改动链接到对应专题。",
+      "sha256": "d1e9ac3031291b5e9857f04a946dc6df8549b55ffdc9613058b18e49661fa898"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-vllm-pr-71685",
+      "event_key": "vllm-pr-71685",
+      "title": "vLLM NIXL pull 支持含注意力层的混合流水线分段",
+      "summary": "解码端按层从各段取回 KV、卷积和 SSM 状态。纯 SSM 段仍受限。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71685/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-11-sglang-pr-55025",
+      "event_key": "sglang-pr-55025",
+      "title": "SGLang 为 DeepSeek-V4 增加词表并行子组",
+      "summary": "GB300 NVL72、DEP32、VP8 下，单 GPU 每步读取的输出头权重从 1,324 MB 降到 165.5 MB。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55025/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-11-sglang-pr-55046",
+      "event_key": "sglang-pr-55046",
+      "title": "SGLang 增加 Blackwell ReplaySSM 验证核",
+      "summary": "GB300、批量 64、每请求 4 个草稿 token、写入位置均匀分布时，单层调用从 43.9 µs 降到 26.3 µs。默认关闭。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55046/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-72928",
+      "event_key": "vllm-pr-72928",
+      "title": "vLLM 接入 Ergo 的 Humming 专家后处理",
+      "summary": "8×H200、TP8 和 EP 实验中，早期受测提交在并发 32 和 128 时提高输出吞吐，并发 1 时下降。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72928/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-52962",
+      "event_key": "vllm-pr-52962",
+      "title": "vLLM 为 Mamba2 增加 INT8 与 FP8 循环状态缓存",
+      "summary": "早期 GB300 固定 160 GiB 缓存对照中，接纳量从 1,221 升至 2,001，解码吞吐未等比例增加。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/52962/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-11-embodied-coverage-20261211",
+      "event_key": "embodied-coverage-20261211",
+      "title": "具身目录核查与两篇 72 小时实机研究回看",
+      "summary": "主窗定向查询返回零条，cs.RO 读到 50/107。DEPO 和 Atom-0.5 的 v1 均早于主窗。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612092220+TO+202612102220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-73429",
+      "event_key": "vllm-pr-73429",
+      "title": "vLLM 合入 ZAYA1.5-8B-Diffusion 运行配方",
+      "summary": "单卡 BF16 可选两种自推测路径或自回归。实现 #73426 尚开放，部署须匹配镜像。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73429/files?per_page=100",
+        "https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion/raw/main/README.md",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73426"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-11-deepinfer-pr-397",
+      "event_key": "deepinfer-pr-397",
+      "title": "DeepInfer 统一离线 rollout 计分与答案抽取",
+      "summary": "未完成轨迹先判错，解析率以实际送交裁判的轨迹为分母。33 个回环裁判用例通过。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls/397/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "33efa2e0a8b06a3ff6c7050ec28f69d781699fe4f57e52e45427120e2332d0c1",
+      "alt": "AI Infra 晨报 2026 年 12 月 11 日六专题。部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与文章时点有缺口，智谱博客404，具身目录未查全。"
+    },
+    {
+      "path": "assets/nixl-pull.png",
+      "sha256": "578cf7e799b28307610da2a3f053aadf4c2ec08a9da674fb9ee983fe8e0d4856",
+      "alt": "Qwen3.5-9B 单 B300 节点，关闭前缀缓存，36 个提示逐条执行。预填充 PP2 对各自 PP1 基线，TP1 到 TP1 的 72 次读取均成功、35 条输出逐 token 相同，TP2 到 TP2 的 144 次读取均成功、13 条相同。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
