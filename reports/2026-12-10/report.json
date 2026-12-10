@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-10",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-10",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与部分文章有缺口，智谱博客404，具身目录未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "GPU 服务｜KV 前缀回载与权重文件页缓存",
+      "summary": "vLLM 用一份部署配方复核 KV 的两种回载路径，另一个合入项为 checkpoint 的主机页缓存增加可选释放。",
+      "sha256": "5d3d18d5de2c10435c3b88dff0973583a6a7e10244a66c1b1607e53e5ca96c5a"
+    },
+    {
+      "id": "hardware-status",
+      "title": "推理硬件｜NCCL 扩大节点诊断范围",
+      "summary": "NVIDIA 区分 communicator 初始化的主动探测与运行时 RAS。文章的排障实例使用 NCCL 2.31 已有功能。",
+      "sha256": "9ac0c215165e1c1afe081aca2c0d3406d3e8787d97c372a34f828236a9aa8c4e"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型架构｜Qwen4 稀疏注意力在 HIP 原位读 KV",
+      "summary": "SGLang 合入 HIP QSA 稀疏解码路径。模型仓、官方文章和框架适配分别核对。",
+      "sha256": "9e584ac96bfc078b08257a55bb964fb64676a7729c8d181d79bf0263bba7ca96"
+    },
+    {
+      "id": "embodied-training",
+      "title": "具身训练｜实机评估、仿真和训练证据各自能说明什么",
+      "summary": "本期主窗保留可核的目录状态。PrototypeBench 与 Scale2Act v1 属 72 小时回看。",
+      "sha256": "2d1a4e0e8aecf2eb991d50abde7bb2c54c236882c020626e23115d78b291627a"
+    },
+    {
+      "id": "small-model-status",
+      "title": "小模型｜Bolt GGUF 与 Granite Docling 部署核验",
+      "summary": "SGLang 合入 Bolt E4B GGUF 支持。vLLM 为已有 Granite Docling 两档模型补部署与验证记录。",
+      "sha256": "03b8111778376733be1bf1ae0c444f5db5e29e466d7d4b499b62c54a9dc50e76"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎｜ROCm 稀疏上下文并行与三仓巡检",
+      "summary": "vLLM 合入 AITER 稀疏 MLA 的 PCP/DCP 支持。vLLM、SGLang、DeepInfer 分列已查与缺口。",
+      "sha256": "47f15d2b953f71a74db378ec1971741a3cc972992276fcab9a1479a697bd6ed8"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-vllm-pr-72834",
+      "event_key": "vllm-pr-72834",
+      "title": "vLLM 记录 Qwen3.6 的 CPU 与文件系统 KV 回载",
+      "summary": "单 H100 文本 eager 配方。CPU 测试约 176 MB 回载耗时约 3 ms，另一文件系统配置验证重启后仍能回载。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72834/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-10-vllm-pr-58625",
+      "event_key": "vllm-pr-58625",
+      "title": "vLLM 可在权重读取后释放 OS 页缓存",
+      "summary": "双 safetensors 的 CPU 容器实测，开启时页缓存从 424 MiB 降到 0。选项默认关闭。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/58625/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-10-nvidia-nccl-runtime-diagnostics-20261209",
+      "event_key": "nvidia-nccl-runtime-diagnostics-20261209",
+      "title": "NCCL 2.32 扩大通信故障诊断",
+      "summary": "2.31 已提供框架。2.32 增加初始化主动带宽探测与异步 RAS 的归因信息。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/solve-nccl-communication-issues-faster-with-runtime-diagnostics/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-10-sglang-pr-55190",
+      "event_key": "sglang-pr-55190",
+      "title": "SGLang 对 Qwen4 QSA 的 HIP 解码原位读 KV",
+      "summary": "MI355X 作者按层基准中，1–32 行的旧路径约 90–130 µs/层，新路径约 7–27 µs/层。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55190/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-10-embodied-coverage-20261210",
+      "event_key": "embodied-coverage-20261210",
+      "title": "具身训练来源状态与 72 小时回看",
+      "summary": "主窗定向 Atom 返回零，cs.RO 与 LeRobot 仅读到明确样本。另列两篇 72 小时回看。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612082220+TO+202612092220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-10-sglang-pr-46874",
+      "event_key": "sglang-pr-46874",
+      "title": "SGLang 合入 Bolt E4B Q4_K_M GGUF 支持",
+      "summary": "作者单 B300 PCIe GSM8K 样本为 158/200，较早的 H100 数字另列。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/46874/files?per_page=100",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/raw/main/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-10-vllm-pr-72824",
+      "event_key": "vllm-pr-72824",
+      "title": "vLLM 补 Granite Docling v2 部署文档",
+      "summary": "500M 与 2B 分别进行文档样本核验。2B 的单页 H100 greedy 对照中 MTP 开关输出一致。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72824/files?per_page=100",
+        "https://huggingface.co/api/models/ibm-granite/granite-docling-v2-2b",
+        "https://huggingface.co/api/models/ibm-granite/granite-docling-v2-500m"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-10-vllm-pr-66322",
+      "event_key": "vllm-pr-66322",
+      "title": "vLLM 为 AITER 稀疏 MLA 接入 PCP 与 DCP",
+      "summary": "作者在 4× MI350X 验证。指定 TP1-PCP4-DCP4-EP 的 GSM8K 十次均过门槛。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/66322/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-10-deepinfer-coverage-20261210",
+      "event_key": "deepinfer-coverage-20261210",
+      "title": "DeepInfer 关闭 PR、release 与技术索引核查状态",
+      "summary": "关闭 PR 首页越过主窗下界，release 响应为空。默认分支提交及独立技术正文仍有缺口。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=20",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/readme"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "e912ac0d32a6083449ff5f632ce1c5b6c71c03784e93e4a7a8d438bae38b9235",
+      "alt": "2026 年 12 月 10 日 AI Infra 晨报六主题。部分晨报｜覆盖缺口：架构、具身、引擎。引擎提交与部分文章有缺口，智谱博客404，具身目录未查全。"
+    },
+    {
+      "path": "assets/nccl-diagnostics.png",
+      "sha256": "8d8ea84bc708b89556eb8b62c3e0ada3f6d9d8c76cadf58d13dd75b21bc5a7d6",
+      "alt": "NCCL 2.32 诊断范围。初始化的主动带宽探测需显式开启，测试同 NIC 和跨 NIC。异步 RAS 比较各 rank 的清单和配置，补充 PCIe 与 GPU/NVSwitch 错误定位。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
