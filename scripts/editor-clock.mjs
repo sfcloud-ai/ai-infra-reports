@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 export const DIRECT_EDITOR_CLOCK_VERSION=1;
 export const EDITOR_CLOCK_ACTION='direct_editor_clock_commit_v1';
+export const EDITOR_RECOVERY_ACTION='recover_editor';
 const hex=/^[0-9a-f]{64}$/;
 const ns=/^[0-9]{1,20}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -38,7 +39,7 @@ function dispatchFor(db,id,operation){
  if(grant?.direct_grant?.editor_clock_version!==DIRECT_EDITOR_CLOCK_VERSION)return null;
  const dispatch=JSON.parse(row.result);
  const receiptHash=digest(JSON.stringify({type:'control_observed',result:grant})+'\n');
- requireClock(row.hash===digest(row.bytes)&&grantRow.hash===digest(grantRow.bytes)&&JSON.parse(Buffer.from(grantRow.bytes)).action==='reserve'&&
+ requireClock(row.hash===digest(row.bytes)&&grantRow.hash===digest(grantRow.bytes)&&['reserve',EDITOR_RECOVERY_ACTION].includes(JSON.parse(Buffer.from(grantRow.bytes)).action)&&
   grant.command_id===command.command_id&&grant.request_id===id&&command.request_id===id&&command.operation_id===operation&&command.receipt_hash===receiptHash&&
   dispatch.status==='dispatch_consumed'&&dispatch.key==='editor'&&dispatch.kind==='model'&&dispatch.receipt_hash===receiptHash&&
   dispatch.request_id===id&&dispatch.operation_id===operation&&dispatch.command_id===grant.command_id&&

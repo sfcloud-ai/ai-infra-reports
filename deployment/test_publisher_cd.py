@@ -2036,6 +2036,18 @@ class DirectActiveLedgerTests(unittest.TestCase):
                        (json.dumps({"files": {"ai_brief/resources/editor-clock-v1.json": "a" * 64}}).encode(),))
             self.assertTrue(cd.editor_clock_runtime_required(db))
 
+    def test_recovered_editor_grant_requires_compatible_rollback(self):
+        with connection(":memory:") as db:
+            self.assertFalse(cd.editor_recovery_runtime_required(db))
+            db.execute("CREATE TABLE research_control_commands(result TEXT)")
+            db.execute("INSERT INTO research_control_commands VALUES (?)",
+                       (json.dumps({"direct_grant": {"editor_clock_version": 1}}),))
+            self.assertFalse(cd.editor_recovery_runtime_required(db))
+            db.execute("INSERT INTO research_control_commands VALUES (?)",
+                       (json.dumps({"direct_grant": {"editor_clock_version": 1, "replaces_command_id": "original"}}),))
+            self.assertTrue(cd.editor_recovery_runtime_required(db))
+
+
     def test_dotted_event_key_guard_requires_durable_publication_evidence(self):
         def packet(key):
             report = {"entries": [{"id": "suga", "event_key": key}]}
