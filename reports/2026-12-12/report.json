@@ -1,0 +1,170 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-12",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-12",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与部分文章时点有缺口，智谱博客404，具身目录未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜XPU 在预热后提交 KV 页，PD 等待跟随传输终态",
+      "summary": "vLLM 为 Intel XPU 加入可选 KV 分配路径，SGLang 调整统一内存池搬页的等待条件。两项改动分别影响可用容量与故障范围。",
+      "sha256": "a41b33167f3562947d5119a17ba401dc9343f200957b58c8796cf2e490468a51"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜Ampere 上的 Qwen4Exp NVFP4 KV",
+      "summary": "vLLM 将相关支持扩展到 SM80 和 SM86。作者的单 A100 实验分别比较了 KV 容量、GSM8K 与服务速度。",
+      "sha256": "24933fbaab0d9783b1ce316c6bd71fd5eef63009afaa99c862e2e1105ee95f5d"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜Amazon Ergo 怎样接入 SGLang",
+      "summary": "SGLang 合入 Ergo 的模型与服务端适配，涉及注意力、专家计算、推测解码和控制 token 协议。",
+      "sha256": "f2da979cf85c282bd7d70346f660fa3d67a8df642f2676937eaefb4d80362997"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜用接触信号评估动作，用关节残差补动作",
+      "summary": "72 小时回看 TouchMeter 与 Generative Action Synthesis，两篇均以作者 v1 为准。",
+      "sha256": "7fd2b3f1430eeb89772b97b09f69435f09268ff24b7653de5e13dffa96ba41a5"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜核对 ZAYA 发布时间与 Qwen4Exp 缓存改动",
+      "summary": "本期记录官方目录、历史去重及推理适配的覆盖范围。",
+      "sha256": "6c25e162ce0d9a5406502d2b7f26716f31e6df1bf733077d1eab3b8acaddad4c"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜NIXL 异常收尾、Kimi 专家冗余与指标进程",
+      "summary": "vLLM、SGLang 与 DeepInfer 分仓核对 PR、版本和文章范围。",
+      "sha256": "24358bd248aa578b340f1919012b8d9504d21c7f9560ac2f454a54bb97774c61"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-12-vllm-pr-65280",
+      "event_key": "vllm-pr-65280",
+      "title": "vLLM 为 Intel XPU 加入可扩展 KV 缓存",
+      "summary": "图捕获和预热之后按可用显存提交物理页，默认关闭。作者对照中 CRI 容量增加，B70 和 B60 容量下降。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/65280/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-12-sglang-pr-56839",
+      "event_key": "sglang-pr-56839",
+      "title": "SGLang 的 PD 页移动等待改为跟随传输终态",
+      "summary": "轮询原传输协议的成功或失败，移除等待器单独的致命期限。作者报告 21 个 CPU 单测通过。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56839/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-12-vllm-pr-73459",
+      "event_key": "vllm-pr-73459",
+      "title": "vLLM 为 Qwen4Exp 打开 Ampere NVFP4 KV 路径",
+      "summary": "限 SM80 和 SM86 的 QSA 路径。作者较早提交的单 A100 对照中，KV 容量由 339,595 增至 713,406 token。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73459/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-12-sglang-pr-54692",
+      "event_key": "sglang-pr-54692",
+      "title": "SGLang 合入 Amazon Ergo 核心推理实现",
+      "summary": "混合注意力、FP32 残差、非门控 ReLU² 专家、DSpark 与 CONTROL token 服务协议随代码合入。作者的验证以 CPU 和协议检查为主。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54692/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-12-embodied-coverage-20261212",
+      "event_key": "embodied-coverage-20261212",
+      "title": "具身目录核查与两篇 72 小时回看",
+      "summary": "定向 Atom 返回零条，cs.RO 只读 50/94。TouchMeter 与 GAS 的 v1 均在主窗之前。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612102220+TO+202612112220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.17163",
+        "https://arxiv.org/html/2612.17163v1",
+        "https://arxiv.org/abs/2612.17334",
+        "https://arxiv.org/html/2612.17334v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-12-small-model-coverage-20261212",
+      "event_key": "small-model-coverage-20261212",
+      "title": "小模型官方目录、运行配方和引擎改动核查",
+      "summary": "ZAYA 的 Hub 创建及修改时间都早于主窗，运行配方已收录。Qwen4Exp 本期证据限于引擎 KV 路径。",
+      "source_urls": [
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified",
+        "https://vllm.ai/blog/2026-12-10-zaya1.5-8b-diffusion",
+        "https://www.zyphra.com/our-work/zaya1.5-8b-diffusion",
+        "https://huggingface.co/api/models/Zyphra/ZAYA1.5-8B-Diffusion",
+        "https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion/raw/main/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-12-vllm-pr-73333",
+      "event_key": "vllm-pr-73333",
+      "title": "vLLM 修复 NIXL 对象存储提交异常的资源收尾",
+      "summary": "提交失败时回收已取得的资源并登记失败结果。作者验证基于 macOS CPU 和 mock NIXL。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73333/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-12-sglang-pr-57195",
+      "event_key": "sglang-pr-57195",
+      "title": "SGLang Kimi-K3 EPLB 支持冗余专家",
+      "summary": "示例中 896 个逻辑专家加 16 槽可铺到 EP24，每 rank 38 个物理槽。作者验证限 GB300 与 MegaMoE 配置。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57195/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-12-sglang-pr-56463",
+      "event_key": "sglang-pr-56463",
+      "title": "SGLang 将指标渲染移入辅助进程",
+      "summary": "Prometheus 多进程注册表由辅助进程渲染，CPU 测试核对输出一致及事件循环可继续工作。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56463/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "d16f2af7f3c50b4aa1138741e8c8aae1265240ae67f008ca3395f79599868a8c",
+      "alt": "AI Infra 晨报 2026 年 12 月 12 日六专题。部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与部分文章时点有缺口，智谱博客404，具身目录未查全。"
+    },
+    {
+      "path": "assets/kv-page-lifecycle.png",
+      "sha256": "1230e8c6150eb24a4d786bf5570323ac87b29640bde30d78f449b432f01f1dd9",
+      "alt": "XPU 先预留地址，在图捕获与预热后提交物理 KV 页，默认关闭。SGLang PD 搬页时轮询传输，成功或协议失败都会结束等待。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
