@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-13",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-13",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与部分文章时点有缺口，智谱博客404，具身目录未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜四张 H100 上的前缀缓存回放与 DSA 预取",
+      "summary": "NVIDIA 对照前缀缓存开关。SGLang 合入 HiCache 恢复与 DSA 广播顺序的修复。",
+      "sha256": "88810d47f0b49fda1731a0aa4ea86f90cbd35956d1f4f447d3c06d1dac6e660f"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜gfx942 上转权重与 MI355X 的 PD 配方",
+      "summary": "MiniMax 的 AMD 路径与 DeepSeek 的 AMD 部署配方分别进入 SGLang、vLLM。",
+      "sha256": "a54767f204fdd5007dbc2ed72f17baeaa78a6be27161c3e3b763fd98efd0b680"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜Gated DeltaNet 把循环状态回放接进推测解码",
+      "summary": "vLLM 将 ReplaySSM 扩展到 Qwen3.5/3.6 的推测验证路径。",
+      "sha256": "e54123205926fd87d16ce561c45b33aaac42166d51f2134229be49d52df28407"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜技能跨平台迁移与差速底盘的残差控制",
+      "summary": "12 月 10 日两篇 v1 放在 72 小时回看，分别核对平台迁移与实机路径控制。",
+      "sha256": "b92bba51b09e8fc30d0b77964cd95ae949dbc42c0b937dcf2a1486ebf4308336"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜ZAYA 1.5 自推测解码实现合入 vLLM main",
+      "summary": "本期事件是框架实现合入。ZAYA 权重和运行配方沿用已收录记录。",
+      "sha256": "e9ebe83dbe6157b6b92e0289e9dbd9069375712ea1917fb62f64fbe3034e4a06"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜稀疏预填充去掉对齐特化，Qwen4 启动可选预读",
+      "summary": "按 vLLM、SGLang、DeepInfer 分列合入、release 和文章范围。",
+      "sha256": "950aff2e52cff4801c77b7b4e127fd666fe7d77d6dfe26f2be58cf2a7b5cacdd"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-nvidia-nemotron-retail-prefix-cache-replay",
+      "event_key": "nvidia-nemotron-retail-prefix-cache-replay",
+      "title": "四张 H100 回放购物会话的前缀缓存对照",
+      "summary": "25 条脚本旅程，16 和 64 并发分别开关缓存，各格一次。64 并发 p50 TTFT 从 1,168 降至 602 ms。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/serve-more-shoppers-at-once-scale-your-retail-ai-assistant-with-nvidia-nemotron/"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-13-sglang-pr-53317",
+      "event_key": "sglang-pr-53317",
+      "title": "SGLang 修复 HiCache 恢复与 DSA KV 预取顺序",
+      "summary": "目标层从 HiCache 加载完成后再广播，并避免广播与持久化 MegaMoE 重叠。验证限作者的 GLM-5.3 与 B200 环境。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53317/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-13-sglang-pr-50797",
+      "event_key": "sglang-pr-50797",
+      "title": "SGLang 为 gfx942 的 MiniMax Quark MXFP4 启用 W4A16",
+      "summary": "MI300X 与 MI325X 走同一路径，作者只实测 MI325X。量化权重上转后进入既有 Triton 路径。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/50797/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-13-vllm-pr-71891",
+      "event_key": "vllm-pr-71891",
+      "title": "vLLM 合入 MI355X 的 DeepSeek-V4.1-Flash PD 配方",
+      "summary": "常规配方使用 DEP2 prefill、DEP8 decode 与 Mooncake，2,048 并发测试点改用两个 DEP4 prefill。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71891/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-13-vllm-pr-69180",
+      "event_key": "vllm-pr-69180",
+      "title": "vLLM 将 GDN ReplaySSM 扩展到推测解码",
+      "summary": "从检查点重放短历史，减少逐草稿 token 的循环状态写入。需显式启用，当前路径不支持 PP。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69180/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-13-embodied-coverage-20261213",
+      "event_key": "embodied-coverage-20261213",
+      "title": "具身范围核查及两篇 72 小时回看",
+      "summary": "定向 Atom 返回零条，cs.RO 只读 50/94；OpenSauce 和差速底盘残差控制的 v1 均早于主窗。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612112220+TO+202612122220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.17072",
+        "https://arxiv.org/html/2612.17072v1",
+        "https://arxiv.org/abs/2612.17077",
+        "https://arxiv.org/html/2612.17077v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-13-vllm-pr-73426",
+      "event_key": "vllm-pr-73426",
+      "title": "vLLM main 合入 ZAYA 1.5 自推测解码实现",
+      "summary": "合入 single_forward 和 double_forward，均用目标模型起草并自回归验证。原权重和配方已收录。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73426/files?per_page=100",
+        "https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion/raw/main/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-13-vllm-pr-72578",
+      "event_key": "vllm-pr-72578",
+      "title": "vLLM 去掉 DeepSeek-V4 稀疏预填充索引核的对齐特化",
+      "summary": "作者在支持该路径的 H100 分块流量中记录这一个核的运行时编译从 48 次到零。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72578/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-13-sglang-pr-55888",
+      "event_key": "sglang-pr-55888",
+      "title": "SGLang 合入可选的 checkpoint 预读和 Qwen4 加载优化",
+      "summary": "本地文件可预读到页缓存，默认关闭。启动时间只来自作者的 qwen4 分支对照。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55888/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "1db17eb20ceef94feddd343738591c9fb3395fee1ae36d7620e78b9398b15a79",
+      "alt": "AI Infra 晨报 2026 年 12 月 13 日六专题。部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与部分文章时点有缺口，智谱博客404，具身目录未查全。"
+    },
+    {
+      "path": "assets/h100-replay.png",
+      "sha256": "0960a9b742a761bcf01138a9620a6cd69e083ba0927ba91d4690fae213355009",
+      "alt": "四张 H100、TP4 的脚本回放，每个并发与缓存开关组合各一次。16 并发 p50 TTFT 从 598 到 302 ms，64 并发从 1,168 到 602 ms。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
