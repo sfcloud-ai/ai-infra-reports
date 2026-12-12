@@ -58,8 +58,10 @@ async function run(){
  }finally{await file?.close();}
 }
 try{await run();}catch(error){
+ const expired=error instanceof DirectDispatchNotStarted&&error.message==='stale_direct_dispatch';
  console.log(JSON.stringify(error instanceof DirectDispatchNotStarted?
-  {status:'not_started',code:'handoff_lock_busy',next_action:'retry_same_grant_if_live'}:
+  {status:'not_started',code:expired?'stale_direct_dispatch':'handoff_lock_busy',
+   next_action:expired?'reconcile_original_t4_operation':'retry_same_grant_if_live'}:
   {status:'not_confirmed',next_action:'reconcile_original_t4_operation'}));
  process.exitCode=1;
 }

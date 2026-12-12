@@ -66,6 +66,7 @@ function bindDispatchReceipt(receipt,status,r,member,receiptHash){
   receipt.input_sha256===member.input_sha256&&Number.isInteger(receipt.reserved_seconds)&&receipt.reserved_seconds>0,
   'direct_dispatch_not_confirmed');
 }
+const SOURCE_GATE_ATTEMPTS=3,SOURCE_GATE_RETRY_MS=250;
 function lockBusy(receipt){
  return receipt?.status==='not_started'&&receipt.code==='handoff_lock_busy'&&receipt.retryable===true;
 }
@@ -129,10 +130,19 @@ async function authorizeDirectOperation(grantPath,timingPath,operation,{host,req
  let authorize=()=>requireLiveDirectGrant(r,monotonic()-timing.request_started_ms+1000);
  const hosted=r.direct_grant.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION;
  if(hosted)need(!prepareSource&&member.kind==='model'&&member.key==='editor','editor_host_clock_unconfirmed');
- let receipt=await request(host,[prepareSource?'source-prepare':'dispatch',...identity,...(hosted?['editor-clock-v1']:[])]);
- // Only the trusted entry's explicit pre-dispatch lock rejection is retryable.
- if(lockBusy(receipt))
-  throw new DirectDispatchNotStarted('handoff_lock_busy');
+ const claim=[prepareSource?'source-prepare':'dispatch',...identity,...(hosted?['editor-clock-v1']:[])];
+ let receipt=await request(host,claim);
+ // Retry only an explicit rejection before the host touched this source.
+ for(let attempt=1;prepareSource&&lockBusy(receipt)&&attempt<SOURCE_GATE_ATTEMPTS;attempt++){
+  await wait(SOURCE_GATE_RETRY_MS);
+  try{authorize();}
+  catch(error){
+   if(error.message==='stale_direct_dispatch')throw new DirectDispatchNotStarted(error.message);
+   throw error;
+  }
+  receipt=await request(host,claim);
+ }
+ if(lockBusy(receipt))throw new DirectDispatchNotStarted('handoff_lock_busy');
  if(prepareSource){
   bindDispatchReceipt(receipt,'source_dispatch_prepared',r,member,timing.receipt_sha256);
   need(member.kind==='source'&&receipt.preparation_command_id===operation&&
@@ -153,10 +163,10 @@ async function authorizeDirectOperation(grantPath,timingPath,operation,{host,req
     if(onSourceStopped)await onSourceStopped(stop);
     throw new DirectSourceNotDispatched(await confirmStoppedSource(bytes,r,stop,{host,request,wait}));
    }
-   if(attempt===3)throw new DirectDispatchNotStarted('handoff_lock_busy');
+   if(attempt===SOURCE_GATE_ATTEMPTS)throw new DirectDispatchNotStarted('handoff_lock_busy');
    receipt=await request(host,['source-start',...identity]);
    if(!lockBusy(receipt))break;
-   await wait(250);
+   await wait(SOURCE_GATE_RETRY_MS);
   }
   const issued=Number(r.direct_grant.issued_at)*1000;
   const committed=receipt?.dispatch_committed_at_ms,executionDeadline=receipt?.execution_deadline_ms;

@@ -115,6 +115,7 @@ test('dispatch invokes executor only after a fresh bound T4 response',async()=>{
 
 for(const httpStatus of [200,302,206])test('source executor validates scope and evidence, status='+httpStatus,async()=>{
  const {executeDirectSource}=await import('../scripts/direct-source-executor.mjs');
+ const {DirectDispatchNotStarted}=await import('../scripts/direct-research-client.mjs');
  const {researchSourceIdentity}=await import('../scripts/research-control.mjs');
  const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
  const {tmpdir}=await import('node:os'),{join}=await import('node:path');
@@ -130,12 +131,18 @@ for(const httpStatus of [200,302,206])test('source executor validates scope and 
    issued_at:(now/1000).toFixed(6),dispatch_deadline_ms:now+60000}};
  const raw=JSON.stringify({type:'control_observed',result:r})+'\n';
  const args={grantPath:join(temp,'grant.json'),timingPath:join(temp,'timing.json'),operation:op,url,sourceHosts:['example.org']};
- const options={host:'test-t4',monotonic:()=>1000,wall:()=>5000};
- let claims=0,gets=0,starts=0;
+ let elapsed=0,expireOnWait=false;
+ const options={host:'test-t4',monotonic:()=>1000+elapsed,wall:()=>5000+elapsed,
+  wait:async()=>{if(expireOnWait)elapsed=60000;}};
+ let claims=0,gets=0,starts=0,busyOnly=false;
  options.request=async(host,[verb,request_id,command_id,operation_id,receipt_hash])=>{
   assert.ok(['source-prepare','source-start'].includes(verb));
   const preparing=verb==='source-prepare';
-  if(preparing&&++claims!==1)return {status:'not_confirmed'};
+  if(preparing){
+   claims++;
+   if(busyOnly||claims===1)return {status:'not_started',code:'handoff_lock_busy',retryable:true};
+   if(claims!==2)return {status:'not_confirmed'};
+  }
   if(!preparing)starts++;
   return {status:preparing?'source_dispatch_prepared':'dispatch_consumed',request_id,command_id,operation_id,receipt_hash,kind:'source',
    key:binding.hash,input_sha256:binding.hash,input:{method:'GET',url},reserved_seconds:10,preparation_command_id:op,source_start_command_id:owner,
@@ -179,7 +186,14 @@ for(const httpStatus of [200,302,206])test('source executor validates scope and 
    }
   }
   await assert.rejects(executeDirectSource(args,options),/direct_dispatch_not_confirmed/);
-  assert.equal(claims,2);assert.equal(starts,1);assert.equal(gets,1);
+  assert.equal(claims,3);assert.equal(starts,1);assert.equal(gets,1);
+  busyOnly=true;
+  await assert.rejects(executeDirectSource(args,options),/handoff_lock_busy/);
+  assert.equal(claims,6);assert.equal(starts,1);assert.equal(gets,1);
+  expireOnWait=true;
+  await assert.rejects(executeDirectSource(args,options),error=>
+   error instanceof DirectDispatchNotStarted&&error.message==='stale_direct_dispatch');
+  assert.equal(claims,7);assert.equal(starts,1);assert.equal(gets,1);
  }finally{await rm(temp,{recursive:true,force:true});}
 });
 
@@ -295,9 +309,9 @@ test('fixed role CLI launches original model thread and writes one durable resul
  try{
   await mkdir(state,{mode:0o700});await mkdir(join(fixture,'out'));
   await writeFile(join(state,'direct-executor.json'),JSON.stringify({host:'isolated-test',binary:entry,cwd:fixture,
-   outputRoot:join(fixture,'out'),roleMap:{research:{session,model:'test-model',effort:'medium'}}}),{mode:0o600});
+   outputRoot:join(fixture,'out'),sourceHosts:['example.org'],roleMap:{research:{session,model:'test-model',effort:'medium'}}}),{mode:0o600});
   await writeFile(join(fixture,'ssh'),'#!'+process.execPath+'\n'+
-   'if(process.env.FIXTURE_LOCK_BUSY){console.log(JSON.stringify({status:"not_started",code:"handoff_lock_busy",retryable:true}));process.exit(75);}'+
+   'if(process.env.FIXTURE_LOCK_BUSY){if(process.env.FIXTURE_WAIT)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,6000);console.log(JSON.stringify({status:"not_started",code:"handoff_lock_busy",retryable:true}));process.exit(75);}'+
    'const [req,cmd,op,sha]=process.argv.slice(-4);console.log(JSON.stringify({status:"dispatch_consumed",request_id:req,command_id:cmd,operation_id:op,receipt_hash:sha,kind:"model",key:"research",input:null,input_sha256:'+JSON.stringify(claim.input_sha256)+',reserved_seconds:5}));\n',{mode:0o700});
   const events=[{type:'thread.started',thread_id:session},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify({stage_status:'success',output:'fixture-output',reason:null})}},{type:'turn.completed'}];
   await writeFile(entry,'#!'+process.execPath+'\n'+
@@ -331,6 +345,21 @@ test('fixed role CLI launches original model thread and writes one durable resul
   assert.deepEqual(JSON.parse((await run(process.execPath,plan,opts)).stdout),first);
   await assert.rejects(run(process.execPath,[pack,report.path,op,owner,'head-none',archive],opts),{code:1});
   assert.deepEqual(await readFile(archive),retained);
+  const sourceOp='55555555-5555-4555-8555-555555555555',url='https://example.org/source';
+  const {researchSourceIdentity}=await import('../scripts/research-control.mjs');
+  const identity=researchSourceIdentity({method:'GET',url}).hash;
+  const issued=Date.now();
+  const sourceGrant=JSON.stringify({type:'control_observed',result:{request_id:id,command_id:owner,dispatch_granted:true,
+   operations:[{operation_id:sourceOp,kind:'source',key:identity,input_sha256:identity}],
+   run:{lease_until:issued+6000},direct_grant:{transport:'t4_direct_control_v1',issued_at:(issued/1000).toFixed(6),dispatch_deadline_ms:issued+6000}}})+'\n';
+  await writeFile(grant,sourceGrant);
+  await writeFile(timing,JSON.stringify({receipt_sha256:hash(sourceGrant),request_started_ms:uptime()*1000,wall_started_ms:Date.now()}));
+  const sourceCommand=[cli,'source',grant,timing,sourceOp,url];
+  await assert.rejects(run(process.execPath,sourceCommand,{...opts,env:{...opts.env,FIXTURE_LOCK_BUSY:'1',FIXTURE_WAIT:'1'}}),error=>{
+   assert.deepEqual(JSON.parse(error.stdout),{status:'not_started',code:'stale_direct_dispatch',next_action:'reconcile_original_t4_operation'});
+   return error.code===1;
+  });
+  await assert.rejects(readFile(join(fixture,'out',sourceOp+'.json')),{code:'ENOENT'});
  }finally{await rm(fixture,{recursive:true,force:true});}
 });
 
