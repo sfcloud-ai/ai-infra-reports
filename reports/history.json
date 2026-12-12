@@ -3648,6 +3648,70 @@
       "revision": 1,
       "fingerprint": "ba8c2a2e6cffb8c9f1065e583a8bf271fdecd2b98fd26ebeff5af42c8c499d1c",
       "content_sha256": "1f818872e823ea4591ee468147e299c7e3af4077485681a64149da9c94907710"
+    },
+    {
+      "id": "2026-12-11-deepinfer-pr-397",
+      "event_key": "deepinfer-pr-397",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "2d57699bbf79089a682b26e2fe6b2e990c8d406cd1490b1f92b2ea435d879a0f",
+      "content_sha256": "62fb52024bb4f6aab57283463a0aec0be9f4c122de43c689990f19e4dc7b6284"
+    },
+    {
+      "id": "2026-12-11-embodied-coverage-20261211",
+      "event_key": "embodied-coverage-20261211",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "34259d7494149f369149648e9fa1112b81f9034f448bf0fbd3be14e270b59f6f",
+      "content_sha256": "79d168c7940859d27c8a3695c39abd9ec6cd3e2b63905c30873545396a9e10b7"
+    },
+    {
+      "id": "2026-12-11-sglang-pr-55025",
+      "event_key": "sglang-pr-55025",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "1bef20439c414dc7b28ca8f4854bd11488eacc7d305417e2716af8943eeb6a21",
+      "content_sha256": "c6f18d27d3a47335adfa4a082cb9b96441d6fa17e3d7733e89a68ea23bee592f"
+    },
+    {
+      "id": "2026-12-11-sglang-pr-55046",
+      "event_key": "sglang-pr-55046",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "2349438ea2d6d31f28af9b9879b41a89d6be41cc10eca1099050c10c157674e8",
+      "content_sha256": "6f42fd29acf5d2fa9057facdf6f1a37ef6affae553d9d8f4101b08f18c4487f5"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-52962",
+      "event_key": "vllm-pr-52962",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "f7574ba0ba823a905d191bcdc2190b71cf7f349072fe083940265d350bf4a232",
+      "content_sha256": "c328ccd683ab3c52387dc27f918baf56a5e87e352ef5bff08a26405db655d9bf"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-71685",
+      "event_key": "vllm-pr-71685",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "9911ff18af881a5b3a01ce2f6f4162260d03aa96a4f90de48bff6b84737c5522",
+      "content_sha256": "5b2f284be04b38d72316355e6bd3059a2e7dad7f35e936ea3eafaaa0f3e42233"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-72928",
+      "event_key": "vllm-pr-72928",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "92e4688faeb3f5c449fe34548c82dec43dfbc61e872433a6ebe23e5321fe19f8",
+      "content_sha256": "4ca66018bc392378eee131117169af27425dfa6b12c5178dab84d590f3ccc652"
+    },
+    {
+      "id": "2026-12-11-vllm-pr-73429",
+      "event_key": "vllm-pr-73429",
+      "date": "2026-12-11",
+      "revision": 1,
+      "fingerprint": "f8a1298e34f2e723ebf30b7465c6422bc567482e6b7aaf2f6d00441ca07dfcbe",
+      "content_sha256": "28d4775d79eeeaef54d44f7a0c3a10d7a8899a09d23e134007562137141ec44c"
     }
   ]
 }
