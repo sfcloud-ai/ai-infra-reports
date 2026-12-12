@@ -477,8 +477,9 @@ test('Linux direct archive CLI locks the existing ledger and resolves a discarde
 });
 
 
-for(const scenario of ['admission','wrong grant','wrong request member','legacy receipt'])test(
+for(const scenario of ['admission','wrong grant','wrong request member','legacy receipt','status correction'])test(
  scenario==='admission'?'direct publication admits only the existing permitted bytes and records Pages proof locally':
+ scenario==='status correction'?'direct publication rejects a fabricated correction signed with the configured reviewer name':
  scenario==='legacy receipt'?'direct publication reconciles an older receipt without allowing fresh unverified delivery':
  `direct publication refuses a rehashed review with ${scenario}`,async()=>{
  const badReview=['wrong grant','wrong request member'].includes(scenario)?scenario:null;
@@ -490,6 +491,8 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
   const files=new Map([...FILES].map(([name,bytes])=>[name.replace('/r1/','/'),bytes]));
   const reportPath=[...files.keys()].find(name=>name.endsWith('/report.json'));
   const report=JSON.parse(files.get(reportPath));
+  const event=report.entries[0];
+  if(scenario==='status correction')event.source_urls.push('https://example.com/out-of-topic');
   files.set(reportPath,Buffer.from(JSON.stringify(report)));
   const bundle=await encodeBundle(files,id,'a'.repeat(40),'b'.repeat(40));
   const hash=digest(bundle),plan=JSON.parse(Buffer.from(db.prepare('SELECT plan FROM research_control_runs WHERE request_id=?').get(id).plan));
@@ -502,7 +505,7 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
   const draft=files.get(reportPath),draftHash=digest(draft);
   const members=[...files].map(([publication_path,raw])=>({publication_path,...descriptor(raw)}));
   const reviewRequest=Buffer.from(JSON.stringify({stage:'editor',review_type:'in_stage_independent_fact_check',
-   request_id:id,operation_id:editor,bundle:descriptor(bundle),draft:descriptor(draft),
+   request_id:id,operation_id:editor,independent_role:fixtureOwner,bundle:descriptor(bundle),draft:descriptor(draft),
    files:badReview==='wrong request member'?members.map((f,index)=>index===0?{...f,sha256:'0'.repeat(64)}:f):members}));
   const signoff=Buffer.from(JSON.stringify({type:'in_stage_independent_fact_check',decision:'facts_approved',request_id:id,editor_operation_id:editor,
    editor_grant:{epoch:grant.run.epoch,grant_revision:grant.run.revision,
@@ -539,10 +542,15 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
     prompt_hashes:Object.fromEntries(Object.entries(plan.files).filter(([name])=>name.startsWith('ai_brief/')).map(([name,digest])=>[name.split('/').at(-1),digest])),
     history_sha256:plan.files['reports/index.json'],draft_sha256:digest(draft)},
    limits:{source_attempts:2,model_attempts:1,operation_seconds:180,run_seconds:3600}}));
-  const permitFor=async(bytes,draft=files.get(reportPath),signed=true)=>{
+  const permitFor=async(bytes,draft=files.get(reportPath),signed=true,correction=null)=>{
    const summary=JSON.parse(auditFor(digest(bytes),draft));
    if(!signed)delete summary.editor_publication;
-   const audit=Buffer.from(JSON.stringify(summary)),archive_sha256=save([['bundle.json',bytes],['audit.json',audit]]);
+   const members=[['bundle.json',bytes]];
+   if(correction){
+    summary.editor_publication.correction_sha256=digest(correction);
+    members.push(['correction.json',correction]);
+   }
+   const audit=Buffer.from(JSON.stringify(summary)),archive_sha256=save([...members,['audit.json',audit]]);
    const permitBytes=fixtureCommand(state,config,'permit',{archive_sha256,bundle_sha256:digest(bytes),audit_sha256:digest(audit)});
    return executeDirectResearchControl(db,config,permitBytes,now,{publicationCheck:await preparePublicationCheck(db,permitBytes)});
   };
@@ -575,6 +583,26 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
    assert.equal((await permitFor(tampered,draftBytes)).code,'publication_editor_signoff_binding');
    assert.equal(db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id).permit,null);
    assert.equal(state.get(id),null);
+  }
+  if(scenario==='status correction'){
+   const [articleName,additionalText]=alternatives[0];
+   const updatedFiles=new Map(files),updatedReport=structuredClone(report);
+   updatedFiles.set(prefix+articleName,additionalText);
+   updatedReport.articles[0].sha256=digest(additionalText);
+   updatedReport.entries[0].source_urls.pop();
+   const updatedDraft=Buffer.from(JSON.stringify(updatedReport));
+   updatedFiles.set(reportPath,updatedDraft);
+   const updatedBundle=await encodeBundle(updatedFiles,id,'a'.repeat(40),'b'.repeat(40));
+   const approval={type:'editor_status_correction_v1',request_id:id,result_sha256:digest(stage),
+    original_bundle_sha256:hash,bundle_sha256:digest(updatedBundle),draft_sha256:digest(updatedDraft),
+    event_key:event.event_key,decision:'facts_approved',reviewer:fixtureOwner,signed_at:new Date(now+3).toISOString()};
+   const raw=approval=>Buffer.from(JSON.stringify(approval));
+   assert.equal((await permitFor(updatedBundle,updatedDraft)).code,'publication_editor_signoff_binding');
+   assert.equal((await permitFor(updatedBundle,updatedDraft,true,raw(approval))).code,
+    'publication_status_correction_not_approved');
+   assert.equal(db.prepare('SELECT permit FROM research_control_runs WHERE request_id=?').get(id).permit,null);
+   assert.equal(state.get(id),null);
+   return;
   }
   const inspect=async(_config,request)=>{
    assert.deepEqual(request,{action:'inspect',request_id:id,report_date:DAY});

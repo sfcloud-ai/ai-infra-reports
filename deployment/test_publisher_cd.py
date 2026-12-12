@@ -1434,6 +1434,26 @@ class ResearchRecoveryCdTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'cancellation_permit_version_invalid'):
                 cd.cancellation_page_runtime_required(db)
 
+    def test_pending_status_correction_requires_compatible_rollback_until_delivery(self):
+        with sqlite3.connect(":memory:") as db:
+            self.assertFalse(cd.direct_status_correction_required(db))
+            db.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, phase TEXT)")
+            db.execute("CREATE TABLE scheduled_handoffs (request_id TEXT PRIMARY KEY, phase TEXT)")
+            db.execute("CREATE TABLE research_control_runs (request_id TEXT PRIMARY KEY, permit TEXT)")
+            db.execute("INSERT INTO research_control_runs VALUES ('edition','{}')")
+            self.assertFalse(cd.direct_status_correction_required(db))
+            db.execute("UPDATE research_control_runs SET permit=?",
+                       (json.dumps({"editor_status_correction_sha256": "a" * 64}),))
+            self.assertTrue(cd.direct_status_correction_required(db))
+            db.execute("INSERT INTO jobs VALUES ('edition','received')")
+            self.assertTrue(cd.direct_status_correction_required(db))
+            db.execute("UPDATE jobs SET phase='receipt_sent'")
+            self.assertTrue(cd.direct_status_correction_required(db))
+            db.execute("INSERT INTO scheduled_handoffs VALUES ('edition','observed')")
+            self.assertTrue(cd.direct_status_correction_required(db))
+            db.execute("UPDATE scheduled_handoffs SET phase='complete'")
+            self.assertFalse(cd.direct_status_correction_required(db))
+
     def test_cancellation_page_permit_blocks_old_runtime_before_open(self):
         if shutil.which('node') is None:
             self.skipTest('Node is not available')

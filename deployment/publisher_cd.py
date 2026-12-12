@@ -1092,6 +1092,7 @@ REPORT_EVENT_KEY_CAPABILITY = "if((await import('./scripts/archive.mjs')).REPORT
 DIRECT_SOURCE_DISPATCH_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_SOURCE_DISPATCH_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_PUBLICATION_GATE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_GATE_RUNTIME_VERSION!==1)throw Error('direct_publication_gate_requires_compatible_release');"
 DIRECT_PUBLICATION_BASE_CAPABILITY = "if((await import('./scripts/handoff-worker.mjs')).DIRECT_PUBLICATION_BASE_RUNTIME_VERSION!==1)throw Error('direct_publication_base_requires_compatible_release');"
+DIRECT_EDITOR_STATUS_CORRECTION_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_STATUS_CORRECTION_VERSION!==1)throw Error('direct_status_correction_requires_compatible_release');"
 DIRECT_EDITOR_RECOVERY_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_RECOVERY_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_CAPABILITY = "if((await import('./scripts/research-control.mjs')).DIRECT_EDITOR_CLOCK_RUNTIME_VERSION!==1)throw Error('direct_research_requires_compatible_release');"
 DIRECT_EDITOR_CLOCK_PINS = (
@@ -1190,6 +1191,7 @@ def runtime_probe_script(database, copied):
     with ledger_connection(database) as isolated:
         needs_direct_gate = direct_publication_gate_required(isolated, copied)
         needs_direct_base = direct_publication_base_required(isolated)
+        needs_status_correction = direct_status_correction_required(isolated)
         needs_direct = direct_research_runtime_required(isolated)
         needs_direct_revision = direct_revision_runtime_required(isolated)
         needs_direct_dispatch = direct_dispatch_runtime_required(isolated)
@@ -1228,6 +1230,8 @@ def runtime_probe_script(database, copied):
         script += DIRECT_PUBLICATION_GATE_CAPABILITY
     if needs_direct_base:
         script += DIRECT_PUBLICATION_BASE_CAPABILITY
+    if needs_status_correction:
+        script += DIRECT_EDITOR_STATUS_CORRECTION_CAPABILITY
     if needs_report_event_keys:
         script += REPORT_EVENT_KEY_CAPABILITY
     if needs_report_parts:
@@ -1318,6 +1322,20 @@ def direct_publication_base_required(db):
             IS NOT NULL LIMIT 1""").fetchone() is not None
 
 
+def direct_status_correction_required(db):
+    if "permit" not in {column[1] for column in db.execute("PRAGMA table_info(research_control_runs)")}:
+        return False
+    marker = "json_type(permit,'$.editor_status_correction_sha256') IS NOT NULL"
+    if not db.execute("SELECT 1 FROM research_control_runs WHERE " + marker + " LIMIT 1").fetchone():
+        return False
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_handoffs'").fetchone():
+        return True
+    # Publication can finish before the scheduled relay has admitted its first send.
+    return db.execute("""SELECT 1 FROM research_control_runs r
+        LEFT JOIN scheduled_handoffs h ON h.request_id=r.request_id
+        WHERE """ + marker + " AND coalesce(h.phase,'')!='complete' LIMIT 1").fetchone() is not None
+
+
 def assert_no_active_direct_lease(source):
     direct = source.execute("SELECT 1 FROM sqlite_master WHERE name='research_direct_archive_runs'").fetchone()
     if direct and source.execute("""SELECT 1 FROM research_direct_archive_runs d
@@ -1337,6 +1355,8 @@ def pre_drain_requirements(config, database, candidate_writes_dotted_keys):
             checked.add(DIRECT_PUBLICATION_GATE_CAPABILITY)
         if direct_publication_base_required(source):
             checked.add(DIRECT_PUBLICATION_BASE_CAPABILITY)
+        if direct_status_correction_required(source):
+            checked.add(DIRECT_EDITOR_STATUS_CORRECTION_CAPABILITY)
         if candidate_writes_dotted_keys or report_event_key_runtime_required(source):
             checked.add(REPORT_EVENT_KEY_CAPABILITY)
         return checked
@@ -1354,7 +1374,8 @@ def validate_rollback_capabilities(config, rollback, requirements):
         if b"Error: report_event_keys_require_compatible_release" in lines:
             raise Deferred("report_event_keys_require_manual_cutover") from None
         if {b"Error: direct_publication_gate_requires_compatible_release",
-                b"Error: direct_publication_base_requires_compatible_release"}.intersection(lines):
+                b"Error: direct_publication_base_requires_compatible_release",
+                b"Error: direct_status_correction_requires_compatible_release"}.intersection(lines):
             raise Deferred("direct_publication_gate_requires_manual_cutover") from None
         raise
 
