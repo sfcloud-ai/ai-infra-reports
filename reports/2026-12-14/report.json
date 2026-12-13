@@ -1,0 +1,178 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-14",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-14",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与官文正文有缺口，智谱博客404，具身目录未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配｜CPU 卸载回写等待移入计算流，多连接器拼接前缀",
+      "summary": "两项 vLLM 合入分别改变回写的等待位置，以及同一请求的前缀加载方式。",
+      "sha256": "b097be76f098448c22def28c168835846a7bdc25c409dc0c2cc653d3084a6870"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台｜VR200 与 GB300 回迁配额，H20 补齐 MoE 调参表",
+      "summary": "HiCache 的逐层回迁微测与 H20 的 Triton 调参分别核对。",
+      "sha256": "5b4c8c3e437c0c5861a85c29c0dd40c83aceb8f47e84caa91fa10d747f3773ee"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构｜DeepSeek-V4 的低压缩比路径开放插件接口",
+      "summary": "SGLang 保留缓存检查和回退，由外部插件提供计算或融合写入。",
+      "sha256": "9477874d39532e7f7b90bd5f3260b5d7e5e0178db4595aa9ac98dfb1091894f5"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练｜线缆抓取识别与跨本体实机验证",
+      "summary": "两篇作者 v1 属 168 小时回看，分别核对模拟数据、真实图像与物理操作。",
+      "sha256": "fbd639078b9e18dc61144041e61e82f5a4db50cfc057132307c519a595d54412"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型｜Qwen3.5-0.8B 的 GDN 单跑与混批一致性",
+      "summary": "vLLM 增加显式批一致路径，配套验证同时覆盖 0.8B 与 35B-A3B-FP8。",
+      "sha256": "544fcdea4d1f80d008353168ea049425b31b8706b8997fe5b102def4ea49417f"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动｜Mamba 状态回迁与 HiSparse 布局",
+      "summary": "按 vLLM、SGLang、DeepInfer 分仓梳理三项合入与核查边界。",
+      "sha256": "256691f1be014cd3eef3ae2f9eeca5f3b6052c0df90e7e8609e94cceb6792014"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-vllm-pr-71301",
+      "event_key": "vllm-pr-71301",
+      "title": "vLLM 将 CPU 卸载回写等待移到计算流",
+      "summary": "CPU 卸载在计算流等待每个方向最新被 flush 的任务；FS 卸载仍在主机等待。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71301/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-14-vllm-pr-54240",
+      "event_key": "vllm-pr-54240",
+      "title": "vLLM 支持多连接器拼接同一请求的 KV 前缀",
+      "summary": "显式启用后，框架按配置顺序分配连续、不重叠的区间；默认策略仍取首个命中。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/54240/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-14-sglang-pr-51062",
+      "event_key": "sglang-pr-51062",
+      "title": "SGLang 可调 HiCache 逐层回迁的 CTA 配额",
+      "summary": "384 页同 NUMA 微测中，VR200 和 GB300 在并行类 decode 负载下分别比较配额 16 和 8。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51062/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-14-sglang-pr-56573",
+      "event_key": "sglang-pr-56573",
+      "title": "SGLang 增补 H20 的 Qwen4-35B-A3B Triton MoE 调参表",
+      "summary": "十份 up/down 表覆盖 FP8 TP1/2/4 和 BF16 TP2/4，不含 BF16 TP1。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56573/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-14-sglang-pr-56899",
+      "event_key": "sglang-pr-56899",
+      "title": "SGLang 为 DeepSeek-V4 低压缩比路径加可选插件钩子",
+      "summary": "主仓保留跳过条件、缓存生命周期和默认回退。独立仓库的插件实际测量另列。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56899/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-14-embodied-coverage-20261214",
+      "event_key": "embodied-coverage-20261214",
+      "title": "具身目录核查及两篇 168 小时回看",
+      "summary": "主窗和 72 小时定向 Atom 查询均为空，cs.RO 只读 50/94；两篇论文来自 168 小时回看。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612122220+TO+202612132220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612102220+TO+202612132220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.16904",
+        "https://arxiv.org/html/2612.16904v1",
+        "https://arxiv.org/abs/2612.16936",
+        "https://arxiv.org/html/2612.16936v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-14-vllm-pr-69488",
+      "event_key": "vllm-pr-69488",
+      "title": "vLLM 增加小型 Qwen GDN 的混批一致性",
+      "summary": "用 0.8B 与 35B-A3B-FP8 验证单跑、混批与不规则分块。抢占和外部 KV 恢复路径仍有边界。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69488/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-14-sglang-pr-51058",
+      "event_key": "sglang-pr-51058",
+      "title": "SGLang 允许纯 Mamba 状态回迁跟随在途 anchor",
+      "summary": "只缺自身状态行、anchor KV 未被逐出时可直接排队；需主机 KV 或窗口行则继续重试。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51058/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-14-sglang-pr-51059",
+      "event_key": "sglang-pr-51059",
+      "title": "SGLang 对 Mamba 侧状态采用流有序备份和加载",
+      "summary": "使用既有 transfer kernel。函数调用与不同服务负载的测量分列。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51059/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-14-vllm-pr-73213",
+      "event_key": "vllm-pr-73213",
+      "title": "vLLM 修正 HiSparse 非 MLA KV 布局选择",
+      "summary": "块外层布局按 MLA 或非 MLA 选择，逐块复制方式不变。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73213/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "e6cc1d1cb3576fbd01abe95e0743ec7840ea5ed65ea57697ec149740784c5ccd",
+      "alt": "AI Infra 晨报 2026 年 12 月 14 日六专题。部分晨报｜覆盖缺口：架构、具身、引擎。引擎默认分支与官文正文有缺口，智谱博客404，具身目录未查全。"
+    },
+    {
+      "path": "assets/hicache-quota.png",
+      "sha256": "0070c654261f4ec0c082e88bc57de91bc307a25ba765441bb719564b1f5119aa",
+      "alt": "同 NUMA、384 页、Qwen3.8-Flash-Next FP8 全注意力 KV、TP1、12 层的逐层回迁微测。与类 decode 矩阵乘并行时，VR200 默认到 16 CTA 为 2598 到 884 微秒，GB300 默认到 8 CTA 为 2377 到 1523 微秒。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
