@@ -1,0 +1,11 @@
+# 模型服务与 GPU 超配｜CPU 卸载回写等待移入计算流，多连接器拼接前缀
+
+## KV 块复用前仍需等回写完成
+
+vLLM #71301 把 CPU 卸载 handler 在块复用前的回写等待从主机改到计算流。原方法逐 job 在主机上同步 event。新方法对每个传输方向只在计算流上等待最新被 flush 的任务，因为该方向的传输按提交顺序依赖前一笔任务。主机可以继续调度，下一次 forward 仍要等复制完成才开始。FS 卸载 handler 的 make_compute_wait 仍调用主机等待。PR 未引入延迟回写开关。作者记录的 CUDA fence 测试和高频 flush benchmark 当时待跑。[PR #71301](https://github.com/vllm-project/vllm/pull/71301) · [合入补丁](https://api.github.com/repos/vllm-project/vllm/pulls/71301/files?per_page=100)
+
+## 同一请求可从多个连接器加载连续区间
+
+vLLM #54240 为 MultiConnector 加入显式启用的 range_aware 策略。各连接器先报告区间加载能力及起点对齐要求，框架按配置顺序分配连续且互不重叠的区间。存储可给前段，PD 可给后段。所有异步来源完成后请求才恢复。默认仍为首个命中来源；作者报告 166 个单测通过，这次仅合入框架接口，生产连接器接入和 RDMA 端到端验证还需后续证据。[PR #54240](https://github.com/vllm-project/vllm/pull/54240) · [合入补丁](https://api.github.com/repos/vllm-project/vllm/pulls/54240/files?per_page=100)
+
+这些变化涉及调度线程和单请求 KV 生命周期。本期未见跨模型共享或超配比例对照。四类跨仓查询各取两页，返回 160 行、141 仓，21 行的 pushed_at 在窗外，四类均仍有第三页。LMCache 提交和四个窗内 nightly 预发布按线索保留，发行列表有顺序逆转和续页。oxe、uka 的 README 各用不同负载和设备。[显存首页](https://api.github.com/search/repositories?order=desc&page=1&per_page=20&q=is%3Apublic+%22KV+cache%22+offload+GPU+in%3Areadme+pushed%3A2026-12-12T22%3A20%3A00Z..2026-12-13T22%3A20%3A00Z&sort=updated) · [显存第二页](https://api.github.com/search/repositories?order=desc&page=2&per_page=20&q=is%3Apublic+%22KV+cache%22+offload+GPU+in%3Areadme+pushed%3A2026-12-12T22%3A20%3A00Z..2026-12-13T22%3A20%3A00Z&sort=updated) · [调度首页](https://api.github.com/search/repositories?order=desc&page=1&per_page=20&q=is%3Apublic+GPU+%22multi-tenant%22+scheduling+isolation+in%3Areadme+pushed%3A2026-12-12T22%3A20%3A00Z..2026-12-13T22%3A20%3A00Z&sort=updated) · [调度第二页](https://api.github.com/search/repositories?order=desc&page=2&per_page=20&q=is%3Apublic+GPU+%22multi-tenant%22+scheduling+isolation+in%3Areadme+pushed%3A2026-12-12T22%3A20%3A00Z..2026-12-13T22%3A20%3A00Z&sort=updated) · [LMCache 提交](https://api.github.com/repos/LMCache/LMCache/commits?per_page=20&since=2026-12-12T22%3A20%3A00Z&until=2026-12-13T22%3A20%3A00Z) · [LMCache 发行列表](https://api.github.com/repos/LMCache/LMCache/releases?per_page=15) · [oxe README](https://api.github.com/repos/oxstack/oxe/readme) · [uka README](https://api.github.com/repos/32x-k/uka/readme)
