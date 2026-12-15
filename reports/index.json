@@ -2976,6 +2976,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-14/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-15",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-15",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分官文读取失败，引擎发布和提交记录、具身目录未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配｜按抢占写回 KV，何时能省掉主机传输？",
+          "summary": "vLLM 增加抢占触发选项，HiSparse 则把主机页和索引缓存纳入同一份副本预算。",
+          "sha256": "3cdf12e301bba9484f0e973e8ba1e4f4af061c971648eb60b3925da3748e68d6",
+          "path": "reports/2026-12-15/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算子｜Hopper 上的块 FP8 矩阵乘改按 M 选内核",
+          "summary": "H100 NVL 的 CUTLASS 收益随批量变化。Vera Rubin 的 GRPO 计时按达到目标精度计算，排除验证。",
+          "sha256": "fd60e561073a6f7101390763640963d47320d0ae0ee3d04ee2b139cf3fe9e73d",
+          "path": "reports/2026-12-15/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构｜DeepSeek-V4.1-Flash-1214 发布，复用前缀要核对哪些状态？",
+          "summary": "官方发布提交与后续文档更新分开计时。参考实现揭示滑窗、压缩注意力和两级索引共同影响缓存恢复。",
+          "sha256": "45038dcb8b631155c2c77bd9428020e0b7277573e2960514c8a88bcf06d35a71",
+          "path": "reports/2026-12-15/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "具身训练｜LeRobot 修复跨批评测记录，如何识别缺失回合？",
+          "summary": "评测数据集改为跨批次追加，中断时丢弃未完成缓冲。回看两项分别研究策略干预和接触声音的工作。",
+          "sha256": "e6ec7d6e381d6ef3913e6d45ff0786d987d470a20110aef290d4aaccef9e3273",
+          "path": "reports/2026-12-15/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "小模型｜Qwen4 在 SM120 上为草稿模型单独压缩输出头",
+          "summary": "SGLang 的 qwen4 分支为 FP8 检查点的草稿端单独量化输出头，目标输出头保持 BF16。",
+          "sha256": "ff365e628b3a4ca47dff8e6b6b3ffa0116259bee049a07ae482b74e887d14ee0",
+          "path": "reports/2026-12-15/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎｜SGLang 合批写穿备份，Mooncake 按请求分散传输",
+          "summary": "写穿备份减少调度线程的逐节点开销，跨节点传输则把不同请求分给多个工作线程。",
+          "sha256": "ca184ae832828da72726f64ac5b5aa92dbc671bd0f8819e4e7bbda8d6ff54e92",
+          "path": "reports/2026-12-15/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-15/"
     }
   ],
   "entries": [
@@ -9981,6 +10034,143 @@
       "article_id": "inference-engines",
       "fingerprint": "859b5de0cca3a17a3fd7ae09536b598e846deab85feebbdc260f32aaf6813047",
       "date": "2026-12-14",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-vllm-pr-74021",
+      "event_key": "vllm-pr-74021",
+      "title": "vLLM 为 CPU 卸载增加抢占触发选项",
+      "summary": "抢占模式自动保存提示与解码 KV，不能显式设置 offload_prompt_only。A100 高抢占对照中回载量增加。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74021/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "5151cc3187f6e91e1aa26feb3eeb3756ab5442780412176ca989442dbc495d71",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-vllm-pr-68771",
+      "event_key": "vllm-pr-68771",
+      "title": "HiSparse 按副本分配主机总预算",
+      "summary": "启用前缀缓存时按可容纳的 token 数分配主机页和索引缓存。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/68771/files?per_page=100",
+        "https://api.github.com/repositories/599547518/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "55a73f4b3339bbc13b9168ea46c1613a6f51cc97511a443a02b5157a44507a19",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-vllm-pr-60464",
+      "event_key": "vllm-pr-60464",
+      "title": "SM90 块 FP8 按矩阵行数选内核",
+      "summary": "M 不超过 64 时交换操作数。H100 NVL 测试的提升以原 CUTLASS 为基线。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/60464/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "b28fb2b0550b7bd4123b496cfe57de9880fb27e4ef36b4074f203ca6b2c881ed",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-nvidia-mlperf-v61-grpo-rollout",
+      "event_key": "nvidia-mlperf-v61-grpo-rollout",
+      "title": "Vera Rubin 的 GRPO 训练对照",
+      "summary": "NVIDIA 用 56 个加速器训练 Qwen3.5 397B，约 10 步达到目标精度，计时 28.47 分钟，不含验证。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/nvidia-tensorrt-llm-delivers-fastest-mlperf-v6-1-rl-training-on-nvidia-vera-rubin/"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "66ddff2de53f72f4e16f58821e74bfffcb0dd1874f3cd94f676792571e1efa2d",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-deepseek-v41-flash-1214-release",
+      "event_key": "deepseek-v41-flash-1214-release",
+      "title": "DeepSeek-V4.1-Flash-1214 发布",
+      "summary": "12 月 14 日 11:39 UTC 为发布提交。模型卡称并行工具调用减少往返，多实例隔离与缓存恢复仍待实测。",
+      "source_urls": [
+        "https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash-1214/commits/1589ebaad349c28fa53ee02584ff0b48c1728522",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/1589ebaad349c28fa53ee02584ff0b48c1728522/README.md",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/1589ebaad349c28fa53ee02584ff0b48c1728522/config.json",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/1589ebaad349c28fa53ee02584ff0b48c1728522/inference/README.md"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "5425b9a0d0c83a6e21bda3e428189c2ef00f169fc17b81020dd7fe2885a4fee2",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-lerobot-pr-4538",
+      "event_key": "lerobot-pr-4538",
+      "title": "LeRobot 跨批次保存评测回合",
+      "summary": "各批追加到评测数据集，中断时清除未完成回合的缓冲，达到最大步数的记录保留。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/4538/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "01ffc5437dc088e88c416cc38f26f89ed2ac97f20930976eaaa0ad34c3b39a08",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-sglang-pr-58047",
+      "event_key": "sglang-pr-58047",
+      "title": "Qwen4 分支为 SM120 草稿端增加 NVFP4 输出头",
+      "summary": "FP8 检查点的目标输出头保持 BF16。并发 1 时，每组两次单卡长提示测试的平均输出从 187.6 升至 203.2 token/s。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/58047/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "5814be08b9ea90881db85fcf945a705311d78fbc087d4020d27f9f7278368212",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-sglang-pr-40363",
+      "event_key": "sglang-pr-40363",
+      "title": "SGLang 合并写穿备份",
+      "summary": "树节点先加锁排队，刷新时按祖先优先的顺序批量分配和写入。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/40363/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "0cb066930fb91832b12c9de1c82ad7eb6ce86d745139ee71a120b6f74df1f25a",
+      "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-15-sglang-pr-42163",
+      "event_key": "sglang-pr-42163",
+      "title": "Mooncake 按 bootstrap room 分配传输队列",
+      "summary": "混合编号后选队列，分散不同请求的传输并保留同一请求的分块顺序。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/42163/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "273d03ffe4bdcfa2a2009b1131770a9bc024b6133581a26ee90450fa76aa6f18",
+      "date": "2026-12-15",
       "revision": 1
     }
   ]
