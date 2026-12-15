@@ -2628,7 +2628,7 @@ async function raceEditorDispatch(file,attempts){
 }
 const productionBrief='33727aae8f8a1ad1e1589f8b1516add1334c8458';
 for(const [briefPin,recovery] of [['legacy'],['c5083082f55b42caf8ad0fd81592def427c3cdbd'],[productionBrief],
- [productionBrief,'same owner'],[productionBrief,'after takeover'],[productionBrief,'closing usable window'],
+ [productionBrief,'host timeout'],[productionBrief,'same owner'],[productionBrief,'after takeover'],[productionBrief,'closing usable window'],
  [productionBrief,'original v3 deadline']]){
 test('opted-in Editor settles once using its exact host clock pair ('+(recovery??briefPin)+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
@@ -2685,7 +2685,7 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   const attempt=(args,at,current=grant.run)=>direct(command('recover_editor',args,current,current.owner_id),at);
   assert.equal(attempt(recoveryArgs,now+1).code,'editor_recovery_grant_live');
   let dispatch;
-  if(recovery){
+  if(recovery&&recovery!=='host timeout'){
    const original=researchCommandReceipt(s.db,id,reserve.command_id);
    clock=recovery==='after takeover'?now+3600000:now+61000;
    if(inherited||recovery==='closing usable window')clock=grant.direct_grant.dispatch_deadline_ms-(inherited?200000:230000);
@@ -2754,17 +2754,37 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   };
   const pair=[['start.json',startBytes],['finish.json',finishBytes]];
   let head=packed.archive_sha256;
-  const finishAttempt=(files,t,status='ok')=>{
-   const stage=Buffer.from(JSON.stringify({...first,...finish,stage_status:status,status}));
+  const finishAttempt=(files,t,status='ok',result={...first,...finish,stage_status:status,status})=>{
+   const stage=Buffer.from(JSON.stringify(result));
    const wire=Buffer.from(JSON.stringify({schema_version:'research_archive_v1',command_id:randomUUID(),
     request_id:id,report_date:DAY,previous_sha256:head,files:[...files,['result.json',stage]].map(([path,data])=>
      ({path:'editor/'+op.operation_id+'/stage-'+path,sha256:digest(data),content_base64:data.toString('base64')}))}));
    head=digest(wire);
    assert.equal(receiveDirectResearchArchive(s.db,config,auth,head,wire,t).hash,head);
-   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,
+   return direct(command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:result.elapsed_seconds,
     archive_sha256:head,file_sha256:digest(stage),native_result:null},grant.run,auth.owner_id),t+1);
   };
-  assert.equal(commit('start',startBytes,clock+10).dispatch_granted,false);
+  const startReceipt=commit('start',startBytes,clock+10);
+  assert.equal(startReceipt.dispatch_granted,false);
+  if(recovery==='host timeout'){
+   const {editorTimeoutResult}=await import('../scripts/editor-clock.mjs');
+   const timeout=editorTimeoutResult(startReceipt),deadline=startReceipt.execution_deadline_ms;
+   const expire=(t,result=timeout,files=[pair[0]])=>finishAttempt(files,t-1,'timeout',result);
+   assert.equal(expire(deadline-1).code,'direct_editor_clock_binding');
+   assert.equal(expire(deadline,{...timeout,elapsed_seconds:1}).code,'direct_editor_clock_binding');
+   assert.equal(expire(deadline,{...timeout,stage_status:'ok'}).code,'direct_editor_clock_binding');
+   assert.equal(expire(deadline,timeout,pair).code,'direct_editor_clock_binding');
+   const settled=expire(deadline);
+   assert.equal(settled.status,'committed',settled.code);
+   assert.equal(settled.run.charged_seconds,1+timeout.elapsed_seconds);
+   assert.throws(()=>commit('finish',finishBytes,deadline+1),/direct_editor_clock_binding/);
+   const retry={...source('editor','model'),input:{previous_operation_id:op.operation_id,
+    checkpoint_archive_sha256:head,checkpoint_file_sha256:digest(Buffer.from(JSON.stringify(timeout)))}};
+   const next=direct(command('reserve',{operations:[retry],editor_clock_version:1},settled.run),deadline+2);
+   assert.equal(next.dispatch_granted,true,next.code);
+   assert.notEqual(retry.operation_id,op.operation_id);
+   return;
+  }
   if(!recovery)assert.equal(attempt(recoveryArgs,clock+61000).code,'editor_recovery_execution_recorded');
   assert.equal(finishAttempt(pair,clock+12).code,'direct_editor_clock_binding');
   assert.equal(finishAttempt(pair,clock+14,'failed').code,'direct_editor_clock_binding');

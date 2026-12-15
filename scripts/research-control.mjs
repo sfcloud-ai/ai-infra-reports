@@ -1140,7 +1140,7 @@ function apply(db,c,now,config,commandHash,direct=false){
      const code=op.kind==='source'?'direct_source_result_binding':'direct_model_result_binding';
      need(candidate&&elapsed!==null&&candidate.elapsed_seconds===elapsed&&consumedDirectWork(db,run,op,candidate),code);
      if(op.kind==='model')need(['success','ok','partial','failed','timeout'].includes(candidate.stage_status??candidate.status),code);
-     editorClockSettlement(db,run.request_id,op,candidate,stored);
+     editorClockSettlement(db,run.request_id,op,candidate,stored,now);
     }
     if(direct&&op.kind==='source'&&candidate?.status!=='not_dispatched'){
      need(directSourceResultBound(db,op,candidate,elapsed),'direct_source_result_binding');

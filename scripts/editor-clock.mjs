@@ -101,13 +101,32 @@ export function commitEditorClock(db,id,commandId,request,now){
  }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
-export function editorClockSettlement(db,id,op,result,stored){
+// A host deadline measures how long the attempt stayed open. It is never
+// a worker finish sample and cannot authorize publication of a draft.
+export function editorTimeoutResult(startReceipt){
+ const start=JSON.parse(Buffer.from(startReceipt.clock_base64,'base64'));
+ return {
+  request_id:start.request_id,operation_id:start.operation_id,stage:'editor',
+  input_sha256:start.input_sha256,grant_command_id:start.grant_command_id,
+  stage_start_sha256:startReceipt.clock_sha256,stage_status:'timeout',status:'timeout',
+  error:'editor_host_deadline_without_finish',dispatch_started:true,
+  committed_at_ms:startReceipt.committed_at_ms,execution_deadline_ms:startReceipt.execution_deadline_ms,
+  elapsed_seconds:(startReceipt.execution_deadline_ms-startReceipt.committed_at_ms)/1000
+ };
+}
+
+export function editorClockSettlement(db,id,op,result,stored,now){
  if(op.kind!=='model'||op.operation_key!=='editor'||!dispatchFor(db,id,op.operation_id))return;
- // Every measured settlement, including failures, needs the original finish.
  const start=record(db,id,op.operation_id,'start'),finish=record(db,id,op.operation_id,'finish');
  const prefix='editor/'+op.operation_id+'/stage-';
- requireClock(start&&finish&&stored.files.some(f=>f.path===prefix+'start.json'&&Buffer.from(f.data).equals(start.raw))&&
-  stored.files.some(f=>f.path===prefix+'finish.json'&&Buffer.from(f.data).equals(finish.raw))&&
+ requireClock(start&&stored.files.some(f=>f.path===prefix+'start.json'&&Buffer.from(f.data).equals(start.raw)));
+ if(!finish){
+  requireClock(now>=start.receipt.execution_deadline_ms&&
+   !stored.files.some(f=>f.path===prefix+'finish.json')&&
+   isDeepStrictEqual(result,editorTimeoutResult(start.receipt)));
+  return;
+ }
+ requireClock(stored.files.some(f=>f.path===prefix+'finish.json'&&Buffer.from(f.data).equals(finish.raw))&&
   result.start_monotonic_ns===start.value.start_monotonic_ns&&result.started_at===start.value.started_at&&
   same(result,finish.value,['finished_at','end_monotonic_ns','elapsed_seconds']));
 }
