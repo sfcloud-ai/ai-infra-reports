@@ -3936,6 +3936,78 @@
       "revision": 1,
       "fingerprint": "859b5de0cca3a17a3fd7ae09536b598e846deab85feebbdc260f32aaf6813047",
       "content_sha256": "3b509d5ad81df7cca586010e7d38afbcd6a201de87f4871d98665e4f0371ce1f"
+    },
+    {
+      "id": "2026-12-15-deepseek-v41-flash-1214-release",
+      "event_key": "deepseek-v41-flash-1214-release",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "5425b9a0d0c83a6e21bda3e428189c2ef00f169fc17b81020dd7fe2885a4fee2",
+      "content_sha256": "638f5bd0678fa2c480b97eebbcf213eb26f0de5ed4218821b1eecc76d54d7253"
+    },
+    {
+      "id": "2026-12-15-lerobot-pr-4538",
+      "event_key": "lerobot-pr-4538",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "01ffc5437dc088e88c416cc38f26f89ed2ac97f20930976eaaa0ad34c3b39a08",
+      "content_sha256": "4f6d46a284aa50299254730a41ce915c36b0b33093548f60c118fb594bf79bdd"
+    },
+    {
+      "id": "2026-12-15-nvidia-mlperf-v61-grpo-rollout",
+      "event_key": "nvidia-mlperf-v61-grpo-rollout",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "66ddff2de53f72f4e16f58821e74bfffcb0dd1874f3cd94f676792571e1efa2d",
+      "content_sha256": "18339cdeb0404b3858ef8b24aacc63f571bb681e6568333767e7ce4f4b446ca6"
+    },
+    {
+      "id": "2026-12-15-sglang-pr-40363",
+      "event_key": "sglang-pr-40363",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "0cb066930fb91832b12c9de1c82ad7eb6ce86d745139ee71a120b6f74df1f25a",
+      "content_sha256": "582b5d60259eb0e8b5059e6e3a9f4bcf6f266e0ca8f92e34a5dfca009ab06565"
+    },
+    {
+      "id": "2026-12-15-sglang-pr-42163",
+      "event_key": "sglang-pr-42163",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "273d03ffe4bdcfa2a2009b1131770a9bc024b6133581a26ee90450fa76aa6f18",
+      "content_sha256": "dd75ff04e7b8e75cc827a77c6eaad745234c800a3546c49a6cd216bf41467ba0"
+    },
+    {
+      "id": "2026-12-15-sglang-pr-58047",
+      "event_key": "sglang-pr-58047",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "5814be08b9ea90881db85fcf945a705311d78fbc087d4020d27f9f7278368212",
+      "content_sha256": "bcb56f14da9784ceba5c6d9cd96ed67d25d5fe39dcc446973125f40aaf133a21"
+    },
+    {
+      "id": "2026-12-15-vllm-pr-60464",
+      "event_key": "vllm-pr-60464",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "b28fb2b0550b7bd4123b496cfe57de9880fb27e4ef36b4074f203ca6b2c881ed",
+      "content_sha256": "b108318a9560e4f4a643691cdd4a37f07d1dd1a13287d011638f1a8fb3d5d8fb"
+    },
+    {
+      "id": "2026-12-15-vllm-pr-68771",
+      "event_key": "vllm-pr-68771",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "55a73f4b3339bbc13b9168ea46c1613a6f51cc97511a443a02b5157a44507a19",
+      "content_sha256": "601424833ce6bafdf64d270f6f03f5011e15f0a244975b5829271886a06525a9"
+    },
+    {
+      "id": "2026-12-15-vllm-pr-74021",
+      "event_key": "vllm-pr-74021",
+      "date": "2026-12-15",
+      "revision": 1,
+      "fingerprint": "5151cc3187f6e91e1aa26feb3eeb3756ab5442780412176ca989442dbc495d71",
+      "content_sha256": "4878356d5b5d42ec5705ac782f3dae3d31f13694114029e5d6223d18cd4ab584"
     }
   ]
 }
