@@ -3029,6 +3029,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-15/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-16",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-16",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分官博读取失败，提交、具身与跨仓列表仅覆盖已读范围。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配｜HiSparse 接入 Qwen4，先量出缓存全驻卡的代价",
+          "summary": "B200 上没有主机流量时，开启 HiSparse 的输出吞吐下降。循环状态卸载则让续请求有机会命中更长的前缀。",
+          "sha256": "1aa9f5d554a19f492b5086ac5ce2b4d9db413a090d968ff1791a731b01bb9126",
+          "path": "reports/2026-12-16/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算子｜MI355X 草稿专家耗时减少，整步为何没有加速？",
+          "summary": "草稿 MoE 节省的时间只占整步约 0.25%。GB10 上的另一项修复针对片上共享内存上限。",
+          "sha256": "42e03b7f3766a14f18681e549e7033f570022a15982b403545d3fb78099cd3fa",
+          "path": "reports/2026-12-16/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构｜Qwen4 的 QSA 何时默认用块级 FP4 缓存？",
+          "summary": "SGLang 为每 16 个元素保留一份缩放因子。检查点配方和分层缓存等功能会改变默认选择。",
+          "sha256": "fe1fb6c17869d268a2450cbf640c7b9b25881a1cf54fbf658eb22c0da9b236ad",
+          "path": "reports/2026-12-16/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "具身训练｜LingBot-VLA 允许逐请求选择动作推理路径",
+          "summary": "Ampere 及更新 NVIDIA GPU 可用分组内核时，RoboTwin 的 high 档只算入选的路由专家。动作可能改变，提速试验还要核对闭环结果。",
+          "sha256": "68df65c07be213df1dac07a4ad7600e5a57e43a7ad4e5b7b48e86109b9270532",
+          "path": "reports/2026-12-16/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "小模型｜Nemotron 3.5 Decision 8B 一次读取能回答多道判断题",
+          "summary": "同一状态下有多个判断时可共享一次读取。两种权重格式的显存需求和硬件条件不同。",
+          "sha256": "8b813e02d48044991633f50069f9d7a7659ee9331536f0e9a88c9666a1eb94ec",
+          "path": "reports/2026-12-16/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎｜vLLM 合并解码内核，SGLang 串联两段草稿",
+          "summary": "MI355X 上的局部内核节省与服务吞吐分开计量。B300 的双锚点草稿只有小样本验证。",
+          "sha256": "9446deba6b28b80b9e7b89a0f7251977088686f826e7f45d5609c764bc065d1f",
+          "path": "reports/2026-12-16/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-16/"
     }
   ],
   "entries": [
@@ -10171,6 +10224,142 @@
       "article_id": "inference-engines",
       "fingerprint": "273d03ffe4bdcfa2a2009b1131770a9bc024b6133581a26ee90450fa76aa6f18",
       "date": "2026-12-15",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-vllm-pr-74707",
+      "event_key": "vllm-pr-74707",
+      "title": "HiSparse 支持 Qwen4 的 NVFP4 主缓存",
+      "summary": "B200 全驻卡对照中，开启后输出吞吐从 4,080 降至 3,103 token/s，未发生主机传输。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74707/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "2eec4012cbbd0deee63d5c8d05f44c526ebdc255cd0320c2b97838649cb2d1cc",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-vllm-pr-69873",
+      "event_key": "vllm-pr-69873",
+      "title": "请求释放前记录最后保留的循环状态",
+      "summary": "作者的续请求外部命中从 48 增至 96 个 token，写入上限为 80 时仍命中 48 个。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69873/files?per_page=100",
+        "https://api.github.com/repositories/599547518/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "86a6f6fe7339eaf16d52750bb3db03551d37faec2cf5c90088c841ebb4bdc5ee",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-vllm-pr-74531",
+      "event_key": "vllm-pr-74531",
+      "title": "ROCm 上的 DSpark 草稿专家加入负载均衡",
+      "summary": "MI355X 剖析中草稿 MoE 拟合耗时下降 10.9%，整步拟合值增加约 0.4%，作者归为目标侧噪声。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74531/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "eaa81dbc05d9e17be0e014afaaf9b0ed703c2cc3d3d0fc86381a39bc474a1b7a",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-vllm-pr-74492",
+      "event_key": "vllm-pr-74492",
+      "title": "GB10 按共享内存上限缩小 QSA 分块",
+      "summary": "索引器预填充遇到超限形状时缩小分块，其他形状沿用原配置。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74492/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "4f3955a7191a7d553a322f55344ebec68b351fb7acb72709b50a6c6a6f2b2c17",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-sglang-pr-55684",
+      "event_key": "sglang-pr-55684",
+      "title": "Qwen4 QSA 增加块级 FP4 KV",
+      "summary": "每 16 个元素共享一个 E4M3 缩放因子。主机 KV 分层等配置不适用该默认路径。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55684/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "23e4cbf63f6eded8119e0a36064677361c8691be5074d0c2993bfad42340586f",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-sglang-pr-57952",
+      "event_key": "sglang-pr-57952",
+      "title": "LingBot-VLA 增加逐请求质量选择",
+      "summary": "NVIDIA Ampere 及更新 GPU 上分组核可用时，high 档计算 4/32 个路由专家和共享专家，否则沿用原路径。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57952/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "e238b53136acd07285e13d344a1109db9ecb549cc1f4e5b4c5e546837d00c337",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-nvidia-nemotron-35-decision-8b-article",
+      "event_key": "nvidia-nemotron-35-decision-8b-article",
+      "title": "Decision 8B 让多道判断共用一次读取",
+      "summary": "NVIDIA 报告单张 RTX PRO 6000 每次决策中位约 18 毫秒。BF16 和 NVFP4 权重分别约 17 与 7.09 GB。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/nvidia-nemotron-3-5-decision-brings-fast-accurate-decisions-to-ai-agents/",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16/raw/23d5cfcfa6df559b92b1d4be81c7d980055f829e/README.md",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/raw/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "11956527a784ebead0466efaacd34c7f968117f85ce0449460139dc68a871fea",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-vllm-pr-65717",
+      "event_key": "vllm-pr-65717",
+      "title": "AITER 将旋转位置编码和 KV 写入并入 MLA 解码",
+      "summary": "MI355X 上 Kimi-K2.6-MXFP4 的同机单次对照中，输出吞吐提高 0.8% 至 2.6%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/65717/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "3b9704aeffac572bd99a74431a264bdbdb778000f6e0d736c62131baf43d0a82",
+      "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-16-sglang-pr-55468",
+      "event_key": "sglang-pr-55468",
+      "title": "Qwen4 串联原生 MTP 和双锚点 DFlash2",
+      "summary": "B300 上的 64 题小样本测试关闭 radix，未验证高并发收益。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55468/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "2cc2497082c87b27f8eea48362027e3a65ba65cd529449ff1a616092013abe44",
+      "date": "2026-12-16",
       "revision": 1
     }
   ]
