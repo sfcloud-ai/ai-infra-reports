@@ -3,7 +3,7 @@ import {applyEditionMigration,prepareEditionMigration,receiptText,storedEditionM
 import {frozenPdfEvidenceAvailable,PDF_PART_BYTES,pdfPartName,followupPath} from '../scripts/research-pdf-followup.mjs';
 import {replyScheduledStatus} from '../scripts/scheduled-delivery-bridge.mjs';
 import {inspectDay} from '../scripts/producer-day.mjs';
-import {installResearchRecovery,approveResearchRecoveryGrant,nextResearchContinuationAt} from '../scripts/research-recovery.mjs';
+import {installResearchRecovery,approveResearchRecoveryGrant} from '../scripts/research-recovery.mjs';
 // Isolated host authority fixtures. No real provider calls or native uploads.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,6 +37,7 @@ import {PRODUCER_TOOLS,producerTicket} from '../scripts/producer-upload.mjs';
 import {digest,validateArchive} from '../scripts/archive.mjs';
 import {REPOSITORY_INPUT_PATHS,repositoryResearchInputsHash,readRepositoryResearchInputs,repositoryInputCachePath} from '../scripts/repository-research-inputs.mjs';
 import {SCOPE,DAY,FILES} from './helpers/cloud-sender-fixture.mjs';
+const oldBoundary=Date.parse('2026-11-01T00:20:00Z');
 const now=1793491210000,id='morning-20261101-r1',ownerA=randomUUID(),ownerB=randomUUID();
 const {transport_profile,notification_destination,...identity}=SCOPE;
 const fence={generation:randomUUID(),activation_ts:'1793491200.000000',producer_scope_sha256:'b'.repeat(64),installation:{journal_device:'1',journal_inode:'2',lock_device:'1',lock_inode:'3'}};
@@ -1078,7 +1079,7 @@ test('two failed source attempts stop automatic retries until takeover, with no 
   assert.equal(execute(s,command('reserve',{operations:[source(url)]},run)).code,'research_retry_exhausted');
   const oldStarted=run.started_at,oldHash=run.plan_hash;
   const later=run.lease_until;
-  assert.ok(later<nextResearchContinuationAt(now));
+  assert.ok(later<oldBoundary);
   run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run),later).run;
   const resumed=execute(s,command('reserve',{operations:[source(url)]},run),later);
   assert.equal(resumed.status,'committed');assert.equal(resumed.run.started_at,oldStarted);assert.equal(resumed.run.plan_hash,oldHash);
@@ -1122,6 +1123,17 @@ test('a withheld operation counts against the owner who resumed and failed it',(
   assert.equal(call('reserve',{operations:[source(url)]}).code,'research_retry_exhausted');
  }finally{s.close();}
 });
+function legacyGrant(run){
+ return {schema_version:'research_recovery_grant_v2',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,authorization_reference:'synthetic owner approval'};
+}
+test('v4 continues under its own plan and cannot acquire a second authority',()=>{
+ const s=setup();try{
+  const run=start(s,layeredPlan()),bytes=Buffer.from(JSON.stringify(legacyGrant(run)));
+  const result=execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run));
+  assert.equal(result.code,'recovery_legacy_plan_required');
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_grants').get().n,0);
+ }finally{s.close();}
+});
 test('approved recovery grant continues original legacy failed model without rewriting original plan or elapsed cost',()=>{
  const s=setup();try{
   let run=start(s);const first=source('editor','model');run=execute(s,command('reserve',{operations:[first]},run)).run;
@@ -1130,15 +1142,13 @@ test('approved recovery grant continues original legacy failed model without rew
   run=execute(s,command('settle',{operation_id:first.operation_id,outcome:'acknowledged',elapsed_seconds:189.45,archive_sha256:head,file_sha256:digest(data),native_result:null},run)).run;
   const savedPlan=s.db.prepare('SELECT plan FROM research_control_runs').get().plan,originalStart=run.started_at;
   installResearchRecovery(s.db,'explicit synthetic user authorization',now);
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic owner approval',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};
+  const grant=legacyGrant(run);
   const bytes=Buffer.from(JSON.stringify(grant));
   assert.equal(execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run)).code,'recovery_authorization_unverified');
   approveResearchRecoveryGrant(s.db,bytes,grant.authorization_reference,now);
   run=execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run)).run;
   const retry={...source('editor','model'),max_seconds:600,input:{previous_operation_id:first.operation_id,checkpoint_archive_sha256:head,checkpoint_file_sha256:digest(data)}};
-  assert.equal(execute(s,command('reserve',{operations:[retry]},run)).code,'research_continuation_not_due');
-  const later=grant.effective_not_before+3600000;
-  run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),later).run;
+  const later=now;
   const resumed=execute(s,command('reserve',{operations:[retry]},run),later);
   assert.equal(resumed.status,'committed');assert.equal(resumed.run.charged_seconds,789.45);assert.equal(resumed.run.started_at,originalStart);
   assert.deepEqual(s.db.prepare('SELECT plan FROM research_control_runs').get().plan,savedPlan);
@@ -1177,25 +1187,6 @@ test('malformed recovery grant is a durable rejection not an unhandled pending c
  }finally{s.close();}
 });
 
-test('unstarted legacy intent follows approved grant chain without a new operation',()=>{
- const s=setup();try{
- let run=start(s),t=now;installResearchRecovery(s.db,'explicit synthetic user authorization',now);
- const grant=(previous)=>{const g={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:previous,authorization_reference:'synthetic owner approval',effective_not_before:nextResearchContinuationAt(t),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};const b=Buffer.from(JSON.stringify(g));approveResearchRecoveryGrant(s.db,b,g.authorization_reference,t);run=execute(s,command('recovery_grant',{grant_base64:b.toString('base64')},run),t).run;return {g,b};};
- const first=grant(null);t=first.g.effective_not_before;
- run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),t).run;
- const op=source('editor','model'),cmd=command('reserve',{operations:[op]},run),result=execute(s,cmd,t);run=result.run;
- const reply='!ai-research control-receipt '+JSON.stringify({...result,dispatch_granted:false,grant_expired:true});
- s.db.prepare('INSERT INTO research_control_events VALUES(?,?,?,?,?,?,?,?,?,?)').run('1793491201.999999',cmd.command_id,digest(Buffer.from(JSON.stringify(cmd))),Buffer.from(JSON.stringify(cmd)),'sent',1,0,reply,'1793491202.999999',null);
- const second=grant(digest(first.b));t=second.g.effective_not_before;
- run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),t).run;
- const resumed=execute(s,command('resume',{operation_id:op.operation_id},run),t);
- assert.equal(resumed.status,'committed');assert.equal(resumed.dispatch_granted,true);assert.equal(resumed.run.charged_seconds,180);
- assert.equal(s.db.prepare('SELECT count(*) n FROM research_control_ops').get().n,1);
- assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,0);
- }finally{s.close();}
-});
-
-
 test('non-object archived results remain unknown without breaking the original control ledger',()=>{
  for(const value of ['null','[]','42','"invalid"']){
  const s=setup();try{
@@ -1216,7 +1207,7 @@ test('non-object archived results remain unknown without breaking the original c
 test('uninstalled recovery layer returns durable well-formed rejection through inbox',async()=>{
  const s=setup();try{
   const run=start(s),original=Buffer.from(s.db.prepare('SELECT plan FROM research_control_runs').get().plan);
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic owner approval',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};
+  const grant=legacyGrant(run);
   const args={grant_base64:Buffer.from(JSON.stringify(grant)).toString('base64')};
   const cmd=command('recovery_grant',args,run),result=execute(s,cmd);
   assert.equal(result.status,'rejected');assert.equal(result.code,'recovery_layer_not_installed');assert.equal(result.dispatch_granted,false);
@@ -1347,23 +1338,23 @@ test('interleaved large archives have bounded command-local retained memory',()=
  }finally{s.close();}
 });
 
-test('offline immediate approval stamps real locked approval time and dispatch does not expire on an hourly boundary',async()=>{
+test('offline approval binds exact original bytes and dispatch does not expire on an hourly boundary',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'immediate-admin-')),stateFile=join(dir,'handoff.sqlite');let s;
  Object.assign(config,{producer_app_id:10,merger_app_id:11,ready_for_review:false});
  try{
   s=setup(stateFile);let run=start(s);installResearchRecovery(s.db,'synthetic immediate installation',now);
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic immediate user approval',effective_not_before:null,window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'immediate_once_then_hourly_20_until_complete'};
+  const grant=legacyGrant(run);
   s.close();s=null;
   const cfg=join(dir,'config.json'),file=join(dir,'template.json');
   await writeFile(cfg,JSON.stringify({...config,state_dir:dir,slack_token_file:join(dir,'unused-token'),producer_key_file:join(dir,'unused-key')}),{mode:0o600});await writeFile(file,JSON.stringify(grant),{mode:0o600});
-  const approved=await administerRecovery(cfg,'--approve-now',grant.authorization_reference,file,now);
-  const original=Buffer.from(approved.grant_base64,'base64');assert.equal(approved.approved_at,now);assert.equal(JSON.parse(original).effective_not_before,now);assert.equal(digest(original),approved.sha256);
+  const approved=await administerRecovery(cfg,'--approve',grant.authorization_reference,file,now);
+  const original=Buffer.from(JSON.stringify(grant));assert.equal(digest(original),approved.sha256);
   s=new HandoffState(stateFile,handoffScope(config));
-  run=execute(s,command('recovery_grant',{grant_base64:approved.grant_base64},run)).run;
+  run=execute(s,command('recovery_grant',{grant_base64:original.toString('base64')},run)).run;
   const op=source(),issued=now+600000;const reserved=execute(s,command('reserve',{operations:[op]},run),issued);assert.equal(reserved.status,'committed');
   const row=s.db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id),operation=s.db.prepare('SELECT * FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
   assert.equal(researchOperationDispatchValid(s.db,row,operation,issued),true);
-  assert.equal(researchOperationDispatchValid(s.db,row,operation,nextResearchContinuationAt(now)),true);
+  assert.equal(researchOperationDispatchValid(s.db,row,operation,oldBoundary),true);
   assert.equal(researchOperationDispatchValid(s.db,row,operation,row.lease_until),false);
  }finally{s?.close();delete config.producer_app_id;delete config.merger_app_id;delete config.ready_for_review;await rm(dir,{recursive:true,force:true});}
 });
@@ -1377,7 +1368,7 @@ test('legacy body-bound source results require unique authenticated original met
   const files={'sources/original.txt':body,'sources/original.json':Buffer.from(JSON.stringify(meta))};if(mode==='duplicate')files['sources/duplicate.json']=files['sources/original.json'];
   const h=archive(s,files);run=execute(s,command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:1,archive_sha256:h,file_sha256:digest(body),native_result:null},run)).run;
   if(mode!=='layered'){
-   installResearchRecovery(s.db,'synthetic installation',now);const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic immediate approval',effective_not_before:now,window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'immediate_once_then_hourly_20_until_complete'};
+   installResearchRecovery(s.db,'synthetic installation',now);const grant=legacyGrant(run);
    const b=Buffer.from(JSON.stringify(grant));approveResearchRecoveryGrant(s.db,b,grant.authorization_reference,now);run=execute(s,command('recovery_grant',{grant_base64:b.toString('base64')},run)).run;
   }
   const totals=execute(s,command('status',{offset:0})).effective_budget.accounting;
@@ -1552,16 +1543,16 @@ test('inbox dispatch batch checks authority without decoding historical archives
  }finally{s.close();}
 });
 
-test('v4 original withheld intent survives explicit grant activation with one operation and no refunded charge',()=>{
+test('a withheld v3 intent must resume explicitly on one approved grant without a second charge',()=>{
  const s=setup();try{
-  let run=start(s,layeredPlan());const op=source('editor','model'),cmd=command('reserve',{operations:[op]},run),result=execute(s,cmd);run=result.run;
+  let run=start(s);installResearchRecovery(s.db,'synthetic legacy recovery');const op=source('editor','model'),cmd=command('reserve',{operations:[op]},run),result=execute(s,cmd);run=result.run;
   const original=s.db.prepare('SELECT * FROM research_control_ops').get();
   const reply='!ai-research control-receipt '+JSON.stringify({...result,dispatch_granted:false,grant_expired:true});
   s.db.prepare('INSERT INTO research_control_events VALUES(?,?,?,?,?,?,?,?,?,?)').run('1793491201.999999',cmd.command_id,digest(Buffer.from(JSON.stringify(cmd))),Buffer.from(JSON.stringify(cmd)),'sent',1,0,reply,'1793491202.999999',null);
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic owner approval',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};
+  const grant=legacyGrant(run);
   const bytes=Buffer.from(JSON.stringify(grant));approveResearchRecoveryGrant(s.db,bytes,grant.authorization_reference,now);
   run=execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run)).run;
-  const later=grant.effective_not_before;run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run),later).run;
+  const later=run.lease_until;run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),later).run;
   const beforeResume=s.db.prepare('SELECT * FROM research_control_runs').get();
   assert.equal(researchOperationDispatchValid(s.db,beforeResume,original,later),false);
   const resumed=execute(s,command('resume',{operation_id:op.operation_id},run),later);
@@ -1876,10 +1867,10 @@ test('publication retains ordinary model missing timing at its original reservat
 test('legacy recovery continuation is durably rejected without parsing body-bound results',()=>{
  const s=setup();try{
   let run=start(s);installResearchRecovery(s.db,'synthetic legacy recovery');
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic approval',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};
+  const grant=legacyGrant(run);
   const bytes=Buffer.from(JSON.stringify(grant));approveResearchRecoveryGrant(s.db,bytes,grant.authorization_reference,now);
   run=execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run)).run;
-  const later=grant.effective_not_before;run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),later).run;
+  const later=run.lease_until;run=execute(s,command('claim',{plan_base64:plan.toString('base64')},run),later).run;
   const first=source('editor','model');run=execute(s,command('reserve',{operations:[first]},run),later).run;
   const result=Buffer.from(JSON.stringify({request_id:id,operation_id:first.operation_id,status:'partial',elapsed_seconds:10}));
   const h=archive(s,{'stage_artifacts/legacy-prior.json':result});
@@ -2332,9 +2323,6 @@ test('editor recognizes research continuation through an authenticated successfu
   const payload=Buffer.from(JSON.stringify({request_id:id,stage:'research',sources:[{operation_id:added.operation_id,result_sha256:sr.file,body_sha256:digest(body)}],continuation:binding})),manifest=Buffer.from(JSON.stringify({schema_version:'model_prepublication_continuation_v1',request_id:id,stage:'research',...binding,payload_sha256:digest(payload)}));
   const h=archive(f.s,{'old.json':oldInput,'manifest.json':manifest,'payload.json':payload}),continued={...source('research','model'),max_seconds:30,input_sha256:digest(manifest),input:{previous_operation_id:research.operation_id,checkpoint_archive_sha256:prior.archive,checkpoint_file_sha256:prior.file,continuation_archive_sha256:h}};call('reserve',{operations:[continued]});
   const failed=settle(continued,{request_id:id,operation_id:continued.operation_id,stage:'research',input_sha256:continued.input_sha256,status:'failed',elapsed_seconds:10});
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic next-window recovery',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'},bytes=Buffer.from(JSON.stringify(grant));
-  approveResearchRecoveryGrant(f.s.db,bytes,grant.authorization_reference,now);call('recovery_grant',{grant_base64:bytes.toString('base64')});clock=grant.effective_not_before;
-  const originalPlan=Buffer.from(f.s.db.prepare('SELECT plan FROM research_control_runs WHERE request_id=?').get(id).plan),claimed=execute(f.s,command('claim',{plan_base64:originalPlan.toString('base64')},run),clock);assert.equal(claimed.status,'claimed');run=claimed.run;
   const retry={...source('research','model'),max_seconds:30,input_sha256:digest(payload),input:{previous_operation_id:continued.operation_id,checkpoint_archive_sha256:failed.archive,checkpoint_file_sha256:failed.file}};call('reserve',{operations:[retry]});
   const findings=Buffer.from('new research after a real retry'),final=settle(retry,{request_id:id,operation_id:retry.operation_id,stage:'research',input_sha256:retry.input_sha256,status:'ok',elapsed_seconds:10,outputs:[{sha256:digest(findings)}]},{'findings.txt':findings});
   const next=f.next({added_evidence:[{operation_id:retry.operation_id,archive_sha256:final.archive,file_sha256:final.file}]},{sources:[],research:{operation_id:retry.operation_id,result_sha256:final.file,outputs:[{sha256:digest(findings)}]}});
@@ -2710,7 +2698,7 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
    const original=researchCommandReceipt(s.db,id,reserve.command_id);
    clock=recovery==='after takeover'?now+3600000:now+61000;
    if(inherited)clock=grant.direct_grant.dispatch_deadline_ms-200000;
-   if(recovery==='crossing :20')clock=nextResearchContinuationAt(now)-500;
+   if(recovery==='crossing :20')clock=oldBoundary-500;
    run=grant.run;
    if(inherited||recovery==='crossing :20'){
     const reclaim=direct(command('claim',{plan_base64:base64},run),clock);
@@ -2784,7 +2772,7 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   assert.equal(startReceipt.dispatch_granted,false);
   if(recovery==='crossing :20'){
    assert.equal(startReceipt.execution_deadline_ms,startReceipt.committed_at_ms+900000);
-   assert.ok(startReceipt.committed_at_ms<nextResearchContinuationAt(now)&&clock+1010>nextResearchContinuationAt(now));
+   assert.ok(startReceipt.committed_at_ms<oldBoundary&&clock+1010>oldBoundary);
   }
   if(recovery==='host timeout'){
    const {editorTimeoutResult}=await import('../scripts/editor-clock.mjs');

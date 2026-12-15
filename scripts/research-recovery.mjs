@@ -8,26 +8,16 @@ export const RESEARCH_RECOVERY_SCHEMA={
  research_recovery_installation:'CREATE TABLE research_recovery_installation(id INTEGER PRIMARY KEY CHECK(id=1),reference TEXT NOT NULL,installed_at INTEGER NOT NULL)'
 };
 const HASH=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const immediate=grant=>grant.continuation_policy==='immediate_once_then_hourly_20_until_complete';
-const sameReportDate=(grant,now)=>grant.request_id==='morning-'+new Date(now+8*3600000).toISOString().slice(0,10).replaceAll('-','')+'-r1';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const need=(yes,code)=>{if(!yes)throw Object.assign(Error(code),{researchControlCode:code});};
 const integer=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
-// Only used to validate the not-before timestamp of legacy signed grants.
-export function nextResearchContinuationAt(now){
- need(integer(now,0,Number.MAX_SAFE_INTEGER),'recovery_time');
- const hour=3600000, candidate=Math.floor(now/hour)*hour+20*60000;
- return candidate>now?candidate:candidate+hour;
-}
 export function validateResearchRecoveryGrant(grant,{request_id,generation,plan_hash,plan}){
- const keys='schema_version,grant_id,request_id,generation,plan_hash,previous_sha256,authorization_reference,effective_not_before,window_seconds,failed_attempts_consume_success_budget,continuation_policy';
+ need(plan?.schema_version==='research_plan_v3','recovery_legacy_plan_required');
+ const keys='schema_version,grant_id,request_id,generation,plan_hash,authorization_reference';
  need(grant&&typeof grant==='object'&&Object.keys(grant).sort().join()===keys.split(',').sort().join(),'recovery_fields');
- need(grant.schema_version==='research_recovery_grant_v1'&&UUID.test(grant.grant_id),'recovery_schema');
+ need(grant.schema_version==='research_recovery_grant_v2'&&UUID.test(grant.grant_id),'recovery_schema');
  need(grant.request_id===request_id&&grant.generation===generation&&grant.plan_hash===plan_hash&&HASH.test(plan_hash),'recovery_binding');
- need(grant.previous_sha256===null||typeof grant.previous_sha256==='string'&&HASH.test(grant.previous_sha256),'recovery_previous');
  need(typeof grant.authorization_reference==='string'&&grant.authorization_reference.trim().length>0&&grant.authorization_reference.length<=512,'recovery_authorization_reference');
- need(integer(grant.effective_not_before,0,Number.MAX_SAFE_INTEGER)&&(immediate(grant)||grant.effective_not_before%3600000===20*60000),'recovery_schedule');
- need(grant.window_seconds===3600&&(grant.continuation_policy==='hourly_20_until_complete'||immediate(grant))&&grant.failed_attempts_consume_success_budget===false,'recovery_limits');
  return grant;
 }
 export function readResearchRecoveryHead(db,request_id){
@@ -35,7 +25,7 @@ export function readResearchRecoveryHead(db,request_id){
  let previous=null,head=null;
  for(const row of rows){
   const bytes=Buffer.from(row.bytes),grant=JSON.parse(bytes.toString('utf8'));
-  need(hash(bytes)===row.sha256&&grant.previous_sha256===previous&&row.previous_sha256===previous,'recovery_chain');
+  need(hash(bytes)===row.sha256&&(grant.previous_sha256??null)===previous&&row.previous_sha256===previous,'recovery_chain');
   need(grant.grant_id===row.grant_id&&grant.request_id===row.request_id&&grant.generation===row.generation&&grant.plan_hash===row.plan_hash,'recovery_row_binding');
   previous=row.sha256;head={grant,sha256:row.sha256,created_at:row.created_at};
  }
@@ -64,10 +54,8 @@ export function appendResearchRecoveryGrant(db,bytes,context,{now}){
  need(approved&&approved.reference===grant.authorization_reference&&Buffer.from(approved.bytes).equals(bytes)&&approved.approved_at<=now,'recovery_authorization_unverified');
  const same=db.prepare('SELECT sha256 FROM research_recovery_grants WHERE grant_id=?').get(grant.grant_id);
  if(same){need(same.sha256===sha256,'recovery_grant_id_used');return {grant,sha256,already_stored:true};}
- need(immediate(grant)?approved.approved_at===grant.effective_not_before&&sameReportDate(grant,approved.approved_at):grant.effective_not_before>=nextResearchContinuationAt(approved.approved_at),'recovery_not_before');
- const head=readResearchRecoveryHead(db,grant.request_id);
- need(grant.previous_sha256===(head?.sha256??null),'recovery_head_changed');
- db.prepare('INSERT INTO research_recovery_grants VALUES(?,?,?,?,?,?,?,?)').run(grant.grant_id,grant.request_id,grant.generation,grant.plan_hash,grant.previous_sha256,sha256,bytes,now);
+ need(!readResearchRecoveryHead(db,grant.request_id),'recovery_already_active');
+ db.prepare('INSERT INTO research_recovery_grants VALUES(?,?,?,?,?,?,?,?)').run(grant.grant_id,grant.request_id,grant.generation,grant.plan_hash,null,sha256,bytes,now);
  return {grant,sha256,already_stored:false};
 }
 // Outcomes must be derived by the host from stored authenticated result bytes,
@@ -83,11 +71,10 @@ export function researchRecoveryAccounting(operations,classifyVerifiedResult){
   const elapsed=Number.isFinite(op.elapsed_seconds)&&op.elapsed_seconds>=0?op.elapsed_seconds:null;
   if(known&&elapsed!==null&&result.outcome==='failed'){
    totals.failed_attempts[key]=(totals.failed_attempts[key]??0)+1;
-   if(elapsed===null)totals.timing_unknown=true;else totals.failed_seconds+=elapsed;
+   totals.failed_seconds+=elapsed;
   }else if(known&&elapsed!==null&&result.outcome==='success'){
    totals.successful_attempts[key]=(totals.successful_attempts[key]??0)+1;
-   if(elapsed===null){totals.timing_unknown=true;totals.reserved_seconds+=op.reserved_seconds;}
-   else totals.success_seconds+=elapsed;
+   totals.success_seconds+=elapsed;
   }else {totals.reserved_seconds+=Math.max(op.reserved_seconds,elapsed??0);totals.unknown_attempts[key]=(totals.unknown_attempts[key]??0)+1;if(elapsed===null)totals.timing_unknown=true;}
  }
  return totals;
@@ -121,12 +108,9 @@ export function approveResearchRecoveryGrant(db,bytes,reference,now){
  need(typeof reference==='string'&&reference.trim().length>0&&reference.length<=512&&grant.authorization_reference===reference,'recovery_authorization_reference');
  const sha256=hash(bytes),prior=db.prepare('SELECT * FROM research_recovery_authorizations WHERE sha256=?').get(sha256);
  if(prior){need(prior.reference===reference&&Buffer.from(prior.bytes).equals(bytes),'recovery_approval_conflict');return {sha256,already_approved:true};}
- need(integer(grant.effective_not_before,0,Number.MAX_SAFE_INTEGER),'recovery_not_before');
- if(immediate(grant)){
-  need(grant.effective_not_before===now&&sameReportDate(grant,now),'recovery_immediate_time');
-  const approvals=db.prepare('SELECT bytes FROM research_recovery_authorizations').all();
-  need(!approvals.some(row=>{const prior=parseGrant(Buffer.from(row.bytes));return prior.request_id===grant.request_id&&immediate(prior);}), 'recovery_immediate_used');
- }else need(grant.effective_not_before>=nextResearchContinuationAt(now),'recovery_not_before');
+ // The host lock and approval transaction cover the lookup and insert.
+ const conflict=db.prepare("SELECT 1 FROM research_recovery_authorizations WHERE json_extract(CAST(bytes AS TEXT),'$.request_id')=? OR json_extract(CAST(bytes AS TEXT),'$.grant_id')=? LIMIT 1").get(grant.request_id,grant.grant_id);
+ need(!conflict&&!readResearchRecoveryHead(db,grant.request_id),'recovery_approval_conflict');
  db.prepare('INSERT INTO research_recovery_authorizations VALUES(?,?,?,?)').run(sha256,reference,bytes,now);
  return {sha256,already_approved:false};
 }

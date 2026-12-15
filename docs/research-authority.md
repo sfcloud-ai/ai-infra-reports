@@ -427,15 +427,32 @@ upload or a fresh daily plan.
 独占锁并校验原配置和账本身份，仅追加 recovery 表，不迁移原计划或操作。
 未来 v4 任务只有该层已显式安装才可 claim；此前状态查询不会隐式安装。
 
-旧 v3 任务先构造 `research_recovery_grant_v1` 原 JSON 字节，绑定原
-request_id、generation、plan_hash、前 grant SHA 和真实授权引用。
-`effective_not_before` 为批准时之后首个实际可触发的小时 `:20`，
-`window_seconds=3600`、`continuation_policy=hourly_20_until_complete`、
-`failed_attempts_consume_success_budget=false`。使用
-`research-recovery-admin.mjs CONFIG --approve REFERENCE GRANT` 固定其 SHA 和原字节；
-然后恢复 Publisher，通过原正式客户端 `recovery_grant` action，
-args 为 `{grant_base64: 原字节的 base64}`，在原 owner/epoch/revision 下接纳。
-此控制命令不能自行批准预算，未经独立批准的哈希会拒绝。
+v4 原单直接从原计划和检查点续做，不能追加恢复授权。
+
+升级前核对旧批准记录。以下查询列出未接纳的 v1 授权及原单当前授权头。
+previous 与 head 相同（包括都为空）才是待处理的候选。原单已完成、授权已被取代或
+分支已失效时，保留原行，在运维记录中注明 SHA 和原因，不要求清空查询结果。
+
+~~~sql
+SELECT a.sha256, json_extract(CAST(a.bytes AS TEXT),'$.previous_sha256') AS previous,
+       (SELECT g.sha256 FROM research_recovery_grants g
+        WHERE g.request_id=json_extract(CAST(a.bytes AS TEXT),'$.request_id')
+        ORDER BY g.created_at DESC, g.rowid DESC LIMIT 1) AS head
+FROM research_recovery_authorizations a
+WHERE NOT EXISTS (SELECT 1 FROM research_recovery_grants g WHERE g.sha256=a.sha256)
+  AND json_extract(CAST(a.bytes AS TEXT),'$.schema_version')='research_recovery_grant_v1'
+~~~
+
+同一头有多项批准时，按原授权记录确定有效的一份。由原负责人在上一版 Publisher
+用原单凭据和原始 recovery_grant 字节接纳，核对回执 SHA 后复查授权头。其余同头分支
+留作历史。若已升级，先恢复上一版处理尚有效的批准，沿用原生效时间，不重新批准。
+
+旧 v3 原单确需启用分层预算时，沿用一次离线批准和原负责人接纳。准备
+research_recovery_grant_v2 文件，写入 schema_version、grant_id、request_id、
+generation、plan_hash、authorization_reference。用
+research-recovery-admin.mjs CONFIG --approve REFERENCE GRANT 固定原字节，
+恢复 Publisher 后由原负责人通过 recovery_grant 提交同一文件的 grant_base64。
+接纳后立即生效。已有授权的旧单保留原生效时间和原字节，不追加授权。
 
 该 grant 提供有效恢复策略，原 v3 计划、started_at、charged_seconds、失败结果不变。
 新增有效预算将原来源上限用于单次请求，将原整轮额度用于成功研究和模型阶段，
@@ -447,20 +464,6 @@ elapsed_seconds；model 结果须带 request_id、operation_id、status（或
 stage_status）及真实 elapsed_seconds。二者须与原操作和归档一致。
 旧 v3 source 历史只能经同请求唯一 result_file 关联、URL 与实际耗时核实；
 一个历史文件不能释放多个操作的额度。未知结果、未知耗时不据此自动重试。
-
-### 用户明确授权的一次性立即恢复
-
-用户对原请求另行明确授权立即恢复时，可使用
-`continuation_policy=immediate_once_then_hourly_20_until_complete`，其余原请求、
-计划哈希、generation、前 grant 链保持不变。离线模板的
-`effective_not_before` 必须为 `null`，由
-`research-recovery-admin.mjs CONFIG --approve-now REFERENCE TEMPLATE`
-在原宿主锁内记录真实批准时刻并返回 `grant_base64`、SHA256 和 `approved_at`；
-将返回的精确字节经正式 `recovery_grant` 接纳，不手工倒填小时调度时刻。
-批准时的北京时间日期须与原 report_date 相同，每个原请求仅允许一次即时批准。
-同一精确批准字节可幂等核对；调用结果未知时先检查原批准记录，不重复生成新模板。
-即时批准从真实批准时刻生效。旧授权的生效时间继续有效，执行中不再按小时切段。
-旧计划、首次开始时间、实际失败、已用成功额度及未知操作保护全部不变。
 
 旧 v3 来源原结果若绑定响应正文而非 JSON，只在同一已认证归档内存在唯一
 匹配原 operation_id 与正文 SHA 的元数据时分类。还须核实原 key/input SHA、

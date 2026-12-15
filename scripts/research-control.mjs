@@ -846,7 +846,8 @@ function researchContinuationAuthority(db,run,plan,now){
  if(!isLayeredResearchPlan(plan)&&!head)return null;
  need(installed,'layered_budget_not_installed');
  const limits=isLayeredResearchPlan(plan)?plan.limits:{max_attempts_per_source:plan.limits.max_attempts_per_source,max_attempts_per_model:plan.limits.max_attempts_per_model,source_attempt_timeout_seconds:plan.limits.operation_timeout_seconds,model_stage_timeout_seconds:plan.limits.total_budget_seconds,total_budget_seconds:plan.limits.total_budget_seconds};
- const active=!head||now>=head.grant.effective_not_before;
+ // Existing dated authorizations keep their recorded start. New grants are unscheduled.
+ const active=now>=(head?.grant.effective_not_before??0);
  return {policy:LAYERED_BUDGET_POLICY,grant_id:head?.grant.grant_id??'plan:'+run.plan_hash,grant_sha256:head?.sha256??null,limits,active};
 }
 function effectiveResearchBudget(db,run,plan,now,cache){
