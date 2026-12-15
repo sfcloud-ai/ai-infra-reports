@@ -79,7 +79,7 @@ export async function advanceResearchControl(state,config,slack,now=Date.now()){
   // A cooldown or delayed response cannot resurrect an expired dispatch grant.
   if(result.dispatch_granted){
    const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(result.request_id);
-   const live=run&&isRepositoryResearchPlan(JSON.parse(Buffer.from(run.plan)))&&run.owner_id===result.run.owner_id&&run.epoch===result.run.epoch&&run.lease_until>now&&result.run.lease_until>now&&result.operations.every(op=>{
+   const live=run&&isRepositoryResearchPlan(JSON.parse(Buffer.from(run.plan)))&&run.owner_id===result.run.owner_id&&run.epoch===result.run.epoch&&result.run.lease_until>now&&result.operations.every(op=>{
     const original=db.prepare('SELECT * FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
     return original?.phase==='intent'&&researchOperationDispatchValid(db,run,original,now);
    });

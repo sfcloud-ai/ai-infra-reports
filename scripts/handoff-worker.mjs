@@ -96,20 +96,19 @@ export async function advanceHandoff(state,id,io,schedulerActivation){
   requireThat(head.sha===job.detail.head&&merge.sha===commit&&SHA.test(head.tree?.sha)&&head.tree.sha===merge.tree?.sha&&head.parents?.length===1&&head.parents[0].sha===publicationBase&&merge.parents?.length===1&&merge.parents[0].sha===publicationBase,"Merge must contain the exact proposed tree and base (squash only)");
   state.move(id,"pr_open","merged",{...job.detail,commit});return;
  }
- if(job.phase==="merged"){
+ if(job.phase==="merged"||job.phase==="verified"){
   const proof=await io.verify(job.detail.commit,bundle);
   requireThat(proof.publication_status==="verified"&&proof.commit===job.detail.commit&&proof.bundle_sha256===job.hash,"Publication proof mismatch");
-  state.move(id,"merged","verified",{...job.detail,proof});return;
- }
- if(job.phase==="verified"){
-  // Revalidate after a restart/delay before producing the success receipt.
-  const proof=await io.verify(job.detail.commit,bundle);
-  requireThat(proof.publication_status==="verified"&&proof.commit===job.detail.commit&&proof.bundle_sha256===job.hash,"Publication proof mismatch");
+  if(!direct&&job.phase==="merged"){
+   state.move(id,"merged","verified",{...job.detail,proof});return;
+  }
   const detail={...job.detail,proof};
   if(direct){
+   // Direct intake records the proof locally. Recheck the permit after the network read.
+   if(bundle.report.revision===1)requireDirectInitialPublication(state.db,job);
    requireThat(validPublisherSource(state.db,job,detail),
      'Direct publication receipt binding differs');
-   state.move(id,'verified','receipt_sent',{...detail,receipt_transport:'t4_direct_publication_v1',receipt_id:job.source_ts});
+   state.move(id,job.phase,'receipt_sent',{...detail,receipt_transport:'t4_direct_publication_v1',receipt_id:job.source_ts});
    return; // Scheduled WeCom still verifies its own independent delivery.
   }
   if(!state.move(id,"verified","sending",detail))return;

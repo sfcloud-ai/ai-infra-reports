@@ -1065,7 +1065,7 @@ test('layered model unknown result cannot be replayed as recovery',()=>{
  }finally{s.close();}
 });
 
-test('layered failed source attempts preserve evidence but resume next hourly window without consuming success allowance',()=>{
+test('two failed source attempts stop automatic retries until takeover, with no hourly reset',()=>{
  const s=setup();try{
   let run=start(s,layeredPlan());const url='https://example.org/temporary';
   for(let i=0;i<2;i++){
@@ -1075,9 +1075,10 @@ test('layered failed source attempts preserve evidence but resume next hourly wi
    const settled=execute(s,command('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:181,archive_sha256:head,file_sha256:digest(data),native_result:null},run));
    assert.equal(settled.status,'committed');run=settled.run;
   }
-  assert.equal(execute(s,command('reserve',{operations:[source(url)]},run)).code,'research_window_attempts_exhausted');
+  assert.equal(execute(s,command('reserve',{operations:[source(url)]},run)).code,'research_retry_exhausted');
   const oldStarted=run.started_at,oldHash=run.plan_hash;
-  const later=now+3600000;
+  const later=run.lease_until;
+  assert.ok(later<nextResearchContinuationAt(now));
   run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run),later).run;
   const resumed=execute(s,command('reserve',{operations:[source(url)]},run),later);
   assert.equal(resumed.status,'committed');assert.equal(resumed.run.started_at,oldStarted);assert.equal(resumed.run.plan_hash,oldHash);
@@ -1086,7 +1087,7 @@ test('layered failed source attempts preserve evidence but resume next hourly wi
  }finally{s.close();}
 });
 
-test('layered original unstarted intent can resume in a later window without duplicate operation or charge',()=>{
+test('layered original unstarted intent can resume after takeover without duplicate operation or charge',()=>{
  const s=setup();try{
   let run=start(s,layeredPlan());const op=source('editor','model'),cmd=command('reserve',{operations:[op]},run),result=execute(s,cmd);run=result.run;
   const reply='!ai-research control-receipt '+JSON.stringify({...result,dispatch_granted:false,grant_expired:true});
@@ -1096,8 +1097,29 @@ test('layered original unstarted intent can resume in a later window without dup
   const resumed=execute(s,command('resume',{operation_id:op.operation_id},run),later);
   assert.equal(resumed.status,'committed');assert.equal(resumed.dispatch_granted,true);
   assert.equal(s.db.prepare('SELECT count(*) n FROM research_control_ops').get().n,1);
-  assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,2);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,0);
   assert.equal(resumed.run.charged_seconds,180);
+ }finally{s.close();}
+});
+test('a withheld operation counts against the owner who resumed and failed it',()=>{
+ const s=setup();try{
+  let run=start(s,layeredPlan());
+  const url='https://example.org/withheld',first=source(url),reserve=command('reserve',{operations:[first]},run);
+  const result=execute(s,reserve);
+  const reply='!ai-research control-receipt '+JSON.stringify({...result,dispatch_granted:false,grant_expired:true});
+  s.db.prepare('INSERT INTO research_control_events VALUES(?,?,?,?,?,?,?,?,?,?)').run('1793491201.999999',reserve.command_id,digest(Buffer.from(JSON.stringify(reserve))),Buffer.from(JSON.stringify(reserve)),'sent',1,0,reply,'1793491202.999999',null);
+  const later=result.run.lease_until;
+  run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},result.run,ownerB),later).run;
+  const call=(action,args)=>execute(s,command(action,args,run,ownerB),later);
+  for(const op of [first,source(url)]){
+   const dispatch=op===first?call('resume',{operation_id:first.operation_id}):call('reserve',{operations:[op]});
+   assert.equal(dispatch.dispatch_granted,true,dispatch.code);run=dispatch.run;
+   const data=Buffer.from(JSON.stringify({status:'timeout',url,operation_id:op.operation_id,request_id:id,elapsed_seconds:180}));
+   const head=archive(s,{'result.json':data});
+   const settled=call('settle',{operation_id:op.operation_id,outcome:'acknowledged',elapsed_seconds:180,archive_sha256:head,file_sha256:digest(data),native_result:null});
+   assert.equal(settled.status,'committed',settled.code);run=settled.run;
+  }
+  assert.equal(call('reserve',{operations:[source(url)]}).code,'research_retry_exhausted');
  }finally{s.close();}
 });
 test('approved recovery grant continues original legacy failed model without rewriting original plan or elapsed cost',()=>{
@@ -1169,7 +1191,7 @@ test('unstarted legacy intent follows approved grant chain without a new operati
  const resumed=execute(s,command('resume',{operation_id:op.operation_id},run),t);
  assert.equal(resumed.status,'committed');assert.equal(resumed.dispatch_granted,true);assert.equal(resumed.run.charged_seconds,180);
  assert.equal(s.db.prepare('SELECT count(*) n FROM research_control_ops').get().n,1);
- assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,2);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,0);
  }finally{s.close();}
 });
 
@@ -1325,7 +1347,7 @@ test('interleaved large archives have bounded command-local retained memory',()=
  }finally{s.close();}
 });
 
-test('offline immediate approval stamps real locked approval time and dispatch ends at next :20',async()=>{
+test('offline immediate approval stamps real locked approval time and dispatch does not expire on an hourly boundary',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'immediate-admin-')),stateFile=join(dir,'handoff.sqlite');let s;
  Object.assign(config,{producer_app_id:10,merger_app_id:11,ready_for_review:false});
  try{
@@ -1338,10 +1360,11 @@ test('offline immediate approval stamps real locked approval time and dispatch e
   const original=Buffer.from(approved.grant_base64,'base64');assert.equal(approved.approved_at,now);assert.equal(JSON.parse(original).effective_not_before,now);assert.equal(digest(original),approved.sha256);
   s=new HandoffState(stateFile,handoffScope(config));
   run=execute(s,command('recovery_grant',{grant_base64:approved.grant_base64},run)).run;
-  const op=source();const reserved=execute(s,command('reserve',{operations:[op]},run));assert.equal(reserved.status,'committed');
+  const op=source(),issued=now+600000;const reserved=execute(s,command('reserve',{operations:[op]},run),issued);assert.equal(reserved.status,'committed');
   const row=s.db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id),operation=s.db.prepare('SELECT * FROM research_control_ops WHERE operation_id=?').get(op.operation_id);
-  assert.equal(researchOperationDispatchValid(s.db,row,operation,now),true);
-  assert.equal(researchOperationDispatchValid(s.db,row,operation,nextResearchContinuationAt(now)),false);
+  assert.equal(researchOperationDispatchValid(s.db,row,operation,issued),true);
+  assert.equal(researchOperationDispatchValid(s.db,row,operation,nextResearchContinuationAt(now)),true);
+  assert.equal(researchOperationDispatchValid(s.db,row,operation,row.lease_until),false);
  }finally{s?.close();delete config.producer_app_id;delete config.merger_app_id;delete config.ready_for_review;await rm(dir,{recursive:true,force:true});}
 });
 
@@ -1521,7 +1544,7 @@ test('inbox dispatch batch checks authority without decoding historical archives
   JSON.parse=function(value,...args){if(typeof value==='string'&&value.startsWith('{"schema_version":"research_archive_v1",'))decodes++;return parse(value,...args);};
   try{
    await advanceResearchControl(s,config,{controlReceipt:async(_ts,text)=>{reply=parse(text.slice('!ai-research control-receipt '.length));return '1793491209.000001';}},now);
-   assert.equal(reply.dispatch_granted,true);assert.equal(reply.operations.length,8);assert.equal(decodes,1,'only command accounting reads archive, dispatch uses authority/window');
+   assert.equal(reply.dispatch_granted,true);assert.equal(reply.operations.length,8);assert.equal(decodes,1,'only command accounting reads archive, dispatch uses authority');
    const actual=s.db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id);
    for(const op of ops){const original=s.db.prepare('SELECT * FROM research_control_ops WHERE operation_id=?').get(op.operation_id);assert.equal(researchOperationDispatchValid(s.db,actual,original,now),true);assert.equal(researchOperationDispatchValid(s.db,actual,original,now+3600000),false);}
    assert.equal(decodes,1,'direct dispatch checks do not classify historic results');
@@ -1539,10 +1562,12 @@ test('v4 original withheld intent survives explicit grant activation with one op
   const bytes=Buffer.from(JSON.stringify(grant));approveResearchRecoveryGrant(s.db,bytes,grant.authorization_reference,now);
   run=execute(s,command('recovery_grant',{grant_base64:bytes.toString('base64')},run)).run;
   const later=grant.effective_not_before;run=execute(s,command('claim',{plan_base64:layeredPlan().toString('base64')},run),later).run;
+  const beforeResume=s.db.prepare('SELECT * FROM research_control_runs').get();
+  assert.equal(researchOperationDispatchValid(s.db,beforeResume,original,later),false);
   const resumed=execute(s,command('resume',{operation_id:op.operation_id},run),later);
   assert.equal(resumed.status,'committed');assert.equal(resumed.dispatch_granted,true);assert.equal(resumed.run.charged_seconds,180);
   assert.deepEqual(s.db.prepare('SELECT * FROM research_control_ops').get(),original);
-  assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,2);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM research_recovery_operations').get().n,0);
   const actual=s.db.prepare('SELECT * FROM research_control_runs').get();assert.equal(researchOperationDispatchValid(s.db,actual,original,later),true);
   s.db.prepare("UPDATE research_control_events SET phase='unknown'").run();
   assert.equal(execute(s,command('resume',{operation_id:op.operation_id},resumed.run),later).code,'resume_dispatch_not_proven_unstarted');
@@ -2235,7 +2260,7 @@ test('continuation refuses whitespace-only successful source bytes',()=>{
  }finally{f.s.close();}
 });
 
-test('continuation authority includes its peer and a real next-window ordinary retry',async()=>{
+test('a failed continuation can retry immediately without a new grant and must retain its peer',async()=>{
  const s=setup();try{
   const p=JSON.parse(layeredPlan());p.model_stages=['research','editor'];const planBytes=Buffer.from(JSON.stringify(p));let run=start(s,planBytes),clock=now;
   const call=(action,args)=>{const answer=execute(s,command(action,args,run),clock);assert.equal(answer.status,'committed',JSON.stringify(answer));run=answer.run;return answer;};
@@ -2254,10 +2279,6 @@ test('continuation authority includes its peer and a real next-window ordinary r
   const continuation={...source('editor','model'),max_seconds:100,input_sha256:digest(manifest),input:{previous_operation_id:editor.operation_id,checkpoint_archive_sha256:er.archive,checkpoint_file_sha256:er.file,continuation_archive_sha256:mh}};call('reserve',{operations:[continuation]});
   const failed=settled(continuation,{request_id:id,operation_id:continuation.operation_id,stage:'editor',input_sha256:continuation.input_sha256,status:'failed',elapsed_seconds:10,error:'synthetic model failure'});
   const retry={...source('editor','model'),max_seconds:100,input_sha256:digest(payload),input:{previous_operation_id:continuation.operation_id,checkpoint_archive_sha256:failed.archive,checkpoint_file_sha256:failed.file}};
-  assert.equal(execute(s,command('reserve',{operations:[retry]},run),clock).code,'research_window_attempts_exhausted');
-  const grant={schema_version:'research_recovery_grant_v1',grant_id:randomUUID(),request_id:id,generation:config.research_control.generation,plan_hash:run.plan_hash,previous_sha256:null,authorization_reference:'synthetic next-window approval',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete'};
-  const grantBytes=Buffer.from(JSON.stringify(grant));approveResearchRecoveryGrant(s.db,grantBytes,grant.authorization_reference,now);call('recovery_grant',{grant_base64:grantBytes.toString('base64')});clock=grant.effective_not_before;
-  const claimed=execute(s,command('claim',{plan_base64:planBytes.toString('base64')},run),clock);assert.equal(claimed.status,'claimed');run=claimed.run;
   call('reserve',{operations:[retry]});const final=settled(retry,{request_id:id,operation_id:retry.operation_id,stage:'editor',input_sha256:retry.input_sha256,status:'ok',elapsed_seconds:10});
   const proof=Buffer.from(JSON.stringify({schema_version:'model_prepublication_continuation_evidence_v1',operation_id:continuation.operation_id,control_commands:[],source_attempts:[]}));
   const record=(item,status,checkpoint=null)=>({status,input_sha256:item.op.input_sha256,result_sha256:item.file,checkpoint_sha256:checkpoint,reserved_seconds:item.op.max_seconds,elapsed_seconds:10});
@@ -2628,7 +2649,7 @@ async function raceEditorDispatch(file,attempts){
 }
 const productionBrief='33727aae8f8a1ad1e1589f8b1516add1334c8458';
 for(const [briefPin,recovery] of [['legacy'],['c5083082f55b42caf8ad0fd81592def427c3cdbd'],[productionBrief],
- [productionBrief,'host timeout'],[productionBrief,'same owner'],[productionBrief,'after takeover'],[productionBrief,'closing usable window'],
+ [productionBrief,'host timeout'],[productionBrief,'same owner'],[productionBrief,'after takeover'],[productionBrief,'crossing :20'],
  [productionBrief,'original v3 deadline']]){
 test('opted-in Editor settles once using its exact host clock pair ('+(recovery??briefPin)+')',async()=>{
  const {commitEditorClock,editorClockId,EDITOR_CLOCK_ACTION}=await import('../scripts/editor-clock.mjs');
@@ -2655,7 +2676,7 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   assert.equal(frozen.status,'committed',frozen.code);
   let run=frozen.run;
   let auth={request_id:id,owner_id:ownerA,epoch:run.epoch};
-  const op={...source('editor','model'),max_seconds:['same owner','after takeover'].includes(recovery)?900:180},scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
+  const op={...source('editor','model'),max_seconds:['same owner','after takeover','crossing :20'].includes(recovery)?900:180},scope={request_id:id,operation_id:op.operation_id,stage:'editor'};
   assert.equal(direct(command('reserve',{operations:[op]},run),now).code,'direct_editor_clock_plan_required');
   assert.equal(direct(command('reserve',{operations:[op],editor_clock_version:1},run),now).code,
    'direct_editor_requires_settled_research');
@@ -2688,22 +2709,17 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   if(recovery&&recovery!=='host timeout'){
    const original=researchCommandReceipt(s.db,id,reserve.command_id);
    clock=recovery==='after takeover'?now+3600000:now+61000;
-   if(inherited||recovery==='closing usable window')clock=grant.direct_grant.dispatch_deadline_ms-(inherited?200000:230000);
+   if(inherited)clock=grant.direct_grant.dispatch_deadline_ms-200000;
+   if(recovery==='crossing :20')clock=nextResearchContinuationAt(now)-500;
    run=grant.run;
-   if(inherited||recovery==='closing usable window'){
+   if(inherited||recovery==='crossing :20'){
     const reclaim=direct(command('claim',{plan_base64:base64},run),clock);
     assert.equal(reclaim.status,'claimed',reclaim.code);
     run=reclaim.run;
     auth={...auth,epoch:run.epoch};
    }
    if(recovery==='after takeover'){
-    const closing=grant.direct_grant.dispatch_deadline_ms-500;
-    const ending=direct(command('claim',{plan_base64:base64},run,ownerB),closing);
-    assert.equal(ending.status,'claimed',ending.code);
-    const denied=attempt(recoveryArgs,closing+1,ending.run);
-    assert.equal(denied.code,'editor_recovery_window_too_short');
-    assert.deepEqual(denied.run,ending.run);
-    const takeover=direct(command('claim',{plan_base64:base64},ending.run,ownerB),clock);
+    const takeover=direct(command('claim',{plan_base64:base64},run,ownerB),clock);
     assert.equal(takeover.status,'claimed',takeover.code);
     run=takeover.run;
     auth={...auth,owner_id:ownerB,epoch:run.epoch};
@@ -2766,6 +2782,10 @@ test('opted-in Editor settles once using its exact host clock pair ('+(recovery?
   };
   const startReceipt=commit('start',startBytes,clock+10);
   assert.equal(startReceipt.dispatch_granted,false);
+  if(recovery==='crossing :20'){
+   assert.equal(startReceipt.execution_deadline_ms,startReceipt.committed_at_ms+900000);
+   assert.ok(startReceipt.committed_at_ms<nextResearchContinuationAt(now)&&clock+1010>nextResearchContinuationAt(now));
+  }
   if(recovery==='host timeout'){
    const {editorTimeoutResult}=await import('../scripts/editor-clock.mjs');
    const timeout=editorTimeoutResult(startReceipt),deadline=startReceipt.execution_deadline_ms;
