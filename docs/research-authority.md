@@ -414,6 +414,12 @@ upload or a fresh daily plan.
 不得把检查点保存、控制回执或进程存活代替真实研究、审计、Pages 或企微完成证据。
 新的预算规则不追认原定时链路成功，也不授予第二次正式投递许可。
 
+直连 Editor 已登记起点、到达 T4 回执的执行截止时间仍无终点时，先读回原时钟。
+用 `editorTimeoutResult(receipts.start)` 生成超时记录，与原始 `stage-start.json` 一同放入
+`editor/<operation_id>/`，按原单归档并结算。计时取 T4 从接收到期的间隔，编辑进程的
+实际结束时间仍未知。用该失败检查点领取后续编辑，复用已有私稿并完成独立签核。
+已有终点时按原始计时结算。
+
 ### 激活与旧任务补充授权
 
 停止 Publisher，保留备份，在原非 root 宿主账号下使用新 release 的
