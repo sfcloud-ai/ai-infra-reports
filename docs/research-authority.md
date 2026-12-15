@@ -366,8 +366,8 @@ unchanged Editor input and request checkpoint. It keeps the same operation,
 reservation and old receipt. A dispatch, clock record or settled result blocks
 recovery. A lost recovery reply is reconciled by reading the original command;
 replaying or resubmitting it does not issue another grant. The fresh 60-second
-grant must be delivered directly to the waiting Editor. If the current window
-is too short, the host leaves recovery available for the next eligible window.
+grant must be delivered directly to the waiting Editor. The host measures the
+reservation from the recorded start. Renew the owner lease during long edits.
 A v3 run keeps its original deadline. Later dates use their own requests and budgets.
 
 
@@ -388,7 +388,7 @@ are not live-provider acceptance evidence. An uncertain first archive preserves
 its original operation/file and enters recovery; it never authorizes a replacement
 upload or a fresh daily plan.
 
-## 分层预算与按小时接续（须显式部署与激活）
+## 分层预算与原单续做
 
 `research_plan_v4` 使用 `successful_work_hourly_continuation_v1`，与 audit 1.4 对应。
 旧 v3 计划与失败记录不改写；旧任务只有追加经过宿主独立批准的 recovery grant 后才采用有效恢复预算。
@@ -403,10 +403,10 @@ upload or a fresh daily plan.
 但只有原归档证明的明确失败可释放成功额度；`acknowledged` 本身不等于成功或失败。
 未核实结果继续预留额度并禁止盲目重放。成功额度跨小时累计，不因恢复或换 owner 重置。
 
-每个小时的 `:20` 接续同一请求；每个阶段在一个窗口内最多自动尝试两次，
-用完本窗口尝试后保留检查点，等待后续窗口。它不是总重试次数或总等待年龄截止。
-3600 秒是小时调度窗口，与原 `total_budget_seconds` 成功额度独立；
-原额度不足 3600 秒的合法计划也可接续，但原成功额度不会因此提高或重置。
+定时任务只唤醒原请求。领取后即可执行，跨小时继续。编辑从 T4 收到起点开始按
+实际预留秒数计时，长任务按原机制续租。同一执行任期内，同一来源或模型阶段
+出现两次已核实的失败即停止自动重试，保留检查点。接管后仍核对原计划和剩余成功额度。
+状态回执的 window.active 只表示授权是否已生效。旧分时记录保留供查阅。
 已成功阶段不为接续而重做。来源正文、检查点与真实失败先归档，后结算。
 
 模型恢复必须绑定同阶段的上一原 operation、已保存结果的 archive/file SHA256 以及
@@ -459,7 +459,7 @@ stage_status）及真实 elapsed_seconds。二者须与原操作和归档一致�
 将返回的精确字节经正式 `recovery_grant` 接纳，不手工倒填小时调度时刻。
 批准时的北京时间日期须与原 report_date 相同，每个原请求仅允许一次即时批准。
 同一精确批准字节可幂等核对；调用结果未知时先检查原批准记录，不重复生成新模板。
-首段从真实批准时刻持续至下一小时 `:20`，其后仍每小时 `:20` 接续。
+即时批准从真实批准时刻生效。旧授权的生效时间继续有效，执行中不再按小时切段。
 旧计划、首次开始时间、实际失败、已用成功额度及未知操作保护全部不变。
 
 旧 v3 来源原结果若绑定响应正文而非 JSON，只在同一已认证归档内存在唯一

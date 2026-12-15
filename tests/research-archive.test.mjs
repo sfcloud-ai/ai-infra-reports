@@ -703,16 +703,23 @@ for(const scenario of ['admission','wrong grant','wrong request member','legacy 
   })},DAY),/Publication proof mismatch/);
   assert.equal(state.get(id).phase,'merged');
   const site=publicationSite({files,slug:DAY+'/r1',sourceCommit:commit,stable:true});
-  const io={verify:async(merged,candidate)=>verifyReportPublication(merged,candidate,site.fetcher),
-   receipt:()=>assert.fail('Direct publication must not post a Slack receipt'),now:()=>now};
-  await advanceHandoff(state,id,io,DAY);
-  assert.equal(state.get(id).phase,'verified');
+  let verifications=0;
+  const io={verify:async(merged,candidate)=>{
+   verifications++;
+   return verifyReportPublication(merged,candidate,site.fetcher);
+  },receipt:()=>assert.fail('Direct publication must not post a Slack receipt'),now:()=>now};
   setPermit({...permit,archive_sha256:oldArchive,audit_sha256:digest(oldAuditBytes)});
   await assert.rejects(advanceHandoff(state,id,io,DAY),/publication_editor_signoff_binding/);
   assert.deepEqual(await advanceScheduledDelivery(state,config,()=>assert.fail('Unconfirmed direct job cannot reach the scheduler')),{phase:'idle'});
   assert.equal(state.db.prepare('SELECT count(*) n FROM scheduled_handoffs').get().n,0);
   setPermit(permit);
+  assert.equal(verifications,0);
+  if(scenario==='legacy receipt'){
+   const merged=state.get(id);
+   state.move(id,'merged','verified',{...merged.detail,proof:{publication_status:'verified',commit}});
+  }
   await advanceHandoff(state,id,io,DAY);
+  assert.equal(verifications,1,'direct receipt uses one full live verification, including after a restart');
   const status=directReportStatus(db,id);
   assert.equal(status.phase,'receipt_sent');
   assert.equal(status.delivery_phase,null); // Pages is not WeCom delivery.

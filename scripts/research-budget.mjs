@@ -12,11 +12,6 @@ export function auditBudget(plan) {
   : {...common,operation_seconds:plan.limits.operation_timeout_seconds,run_seconds:plan.limits.total_budget_seconds};
 }
 export const LAYERED_BUDGET_POLICY='successful_work_hourly_continuation_v1';
-export function continuationWindow(now){
- const hour=3600000,start=Math.floor((now-20*60000)/hour)*hour+20*60000;
- return {start,deadline:start+hour};
-}
-
 // Bounded arithmetic tolerance only; never round or increase stored quotas.
 export const RESEARCH_SECONDS_EPSILON=1e-6;
 export const researchSecondsWithin=(actual,limit)=>Number.isFinite(actual)&&Number.isFinite(limit)&&actual<=limit+RESEARCH_SECONDS_EPSILON;

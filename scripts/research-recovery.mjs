@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 export const RESEARCH_RECOVERY_SCHEMA={
  research_recovery_grants:'CREATE TABLE research_recovery_grants(grant_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,generation TEXT NOT NULL,plan_hash TEXT NOT NULL,previous_sha256 TEXT,sha256 TEXT UNIQUE NOT NULL,bytes BLOB NOT NULL,created_at INTEGER NOT NULL)',
  research_recovery_authorizations:'CREATE TABLE research_recovery_authorizations(sha256 TEXT PRIMARY KEY,reference TEXT NOT NULL,bytes BLOB NOT NULL,approved_at INTEGER NOT NULL)',
+ // Preserve historical rows and the installed schema. New attempts live in research_control_ops.
  research_recovery_operations:'CREATE TABLE research_recovery_operations(operation_id TEXT NOT NULL,request_id TEXT NOT NULL,grant_id TEXT NOT NULL,window_start INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(operation_id,window_start))',
  research_recovery_installation:'CREATE TABLE research_recovery_installation(id INTEGER PRIMARY KEY CHECK(id=1),reference TEXT NOT NULL,installed_at INTEGER NOT NULL)'
 };
@@ -12,6 +13,7 @@ const sameReportDate=(grant,now)=>grant.request_id==='morning-'+new Date(now+8*3
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const need=(yes,code)=>{if(!yes)throw Object.assign(Error(code),{researchControlCode:code});};
 const integer=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+// Only used to validate the not-before timestamp of legacy signed grants.
 export function nextResearchContinuationAt(now){
  need(integer(now,0,Number.MAX_SAFE_INTEGER),'recovery_time');
  const hour=3600000, candidate=Math.floor(now/hour)*hour+20*60000;
@@ -67,16 +69,6 @@ export function appendResearchRecoveryGrant(db,bytes,context,{now}){
  need(grant.previous_sha256===(head?.sha256??null),'recovery_head_changed');
  db.prepare('INSERT INTO research_recovery_grants VALUES(?,?,?,?,?,?,?,?)').run(grant.grant_id,grant.request_id,grant.generation,grant.plan_hash,grant.previous_sha256,sha256,bytes,now);
  return {grant,sha256,already_stored:false};
-}
-export function researchRecoveryWindow(head,now){
- if(!head)return null;
- need(integer(now,0,Number.MAX_SAFE_INTEGER),'recovery_time');
- const grant=head.grant,initial=grant.effective_not_before;
- const aligned=immediate(grant)?nextResearchContinuationAt(initial):initial;
- const first=immediate(grant)&&now<aligned;
- const window_start=first?initial:aligned+Math.max(0,Math.floor((now-aligned)/3600000))*3600000;
- const deadline=first?aligned:window_start+grant.window_seconds*1000;
- return {grant_id:grant.grant_id,grant_sha256:head.sha256,not_before:initial,window_start,deadline,active:now>=window_start&&now<deadline};
 }
 // Outcomes must be derived by the host from stored authenticated result bytes,
 // not from claimant-supplied labels or 'acknowledged' transport receipts.
@@ -137,41 +129,4 @@ export function approveResearchRecoveryGrant(db,bytes,reference,now){
  }else need(grant.effective_not_before>=nextResearchContinuationAt(now),'recovery_not_before');
  db.prepare('INSERT INTO research_recovery_authorizations VALUES(?,?,?,?)').run(sha256,reference,bytes,now);
  return {sha256,already_approved:false};
-}
-export function recordResearchRecoveryOperation(db,record,now){
- need(record&&Object.keys(record).sort().join()==='grant_id,operation_id,request_id,window_start','recovery_operation_fields');
- need(UUID.test(record.operation_id)&&/^morning-\d{8}-r1$/.test(record.request_id)&&(UUID.test(record.grant_id)||/^plan:[a-f0-9]{64}$/.test(record.grant_id)),'recovery_operation_binding');
- need(integer(now,0,Number.MAX_SAFE_INTEGER)&&integer(record.window_start,0,now),'recovery_operation_window');
- let validWindow=record.window_start%3600000===1200000&&now<record.window_start+3600000;
- if(!validWindow&&UUID.test(record.grant_id)){
-  const stored=db.prepare('SELECT * FROM research_recovery_grants WHERE grant_id=?').get(record.grant_id);
-  if(stored){
-   const bytes=Buffer.from(stored.bytes),grant=parseGrant(bytes);
-   need(hash(bytes)===stored.sha256&&grant.grant_id===stored.grant_id&&grant.request_id===stored.request_id,'recovery_row_binding');
-   validWindow=immediate(grant)&&grant.request_id===record.request_id&&record.window_start===grant.effective_not_before&&stored.created_at<=now&&now<nextResearchContinuationAt(grant.effective_not_before);
-  }
- }
- need(validWindow,'recovery_operation_window');
- const prior=db.prepare('SELECT * FROM research_recovery_operations WHERE operation_id=? AND window_start=?').get(record.operation_id,record.window_start);
- if(prior){need(prior.request_id===record.request_id&&prior.grant_id===record.grant_id,'recovery_operation_conflict');return false;}
- const older=db.prepare('SELECT * FROM research_recovery_operations WHERE operation_id=? ORDER BY window_start DESC LIMIT 1').get(record.operation_id);
- let sameAuthority=older?.grant_id===record.grant_id;
- if(older&&!sameAuthority){
-  const head=readResearchRecoveryHead(db,record.request_id);
-  const previous=db.prepare('SELECT * FROM research_recovery_grants WHERE grant_id=?').get(older.grant_id);
-  sameAuthority=!!(head&&previous&&head.grant.grant_id===record.grant_id&&previous.request_id===record.request_id&&previous.generation===head.grant.generation&&previous.plan_hash===head.grant.plan_hash);
-  if(head&&head.grant.grant_id===record.grant_id&&older.grant_id==='plan:'+head.grant.plan_hash){
-   // A v4 plan is itself the initial authority. Migration appends a new link;
-   // it does not rewrite the old intent or establish that an unknown dispatch failed.
-   const run=db.prepare('SELECT plan,plan_hash FROM research_control_runs WHERE request_id=?').get(record.request_id);
-   const policy=db.prepare('SELECT binding FROM research_control_policy WHERE id=1').get();
-   const original=run?Buffer.from(run.plan):null;
-   sameAuthority=!!(original&&hash(original)===run.plan_hash&&run.plan_hash===head.grant.plan_hash
-    &&parseGrant(original).schema_version==='research_plan_v4'
-    &&policy&&parseGrant(Buffer.from(policy.binding)).generation===head.grant.generation);
-  }
- }
- need(!older||(older.request_id===record.request_id&&sameAuthority&&older.window_start<record.window_start),'recovery_operation_conflict');
- db.prepare('INSERT INTO research_recovery_operations VALUES(?,?,?,?,?)').run(record.operation_id,record.request_id,record.grant_id,record.window_start,now);
- return true;
 }

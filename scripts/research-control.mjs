@@ -5,8 +5,8 @@ import {applyArchiveRecovery,readArchiveRecovery,recoveryForOperation,ARCHIVE_RE
 import {statusPart,storedStatusBytes,STATUS_PART_BYTES,STATUS_RESULT_BYTES} from './research-status-pages.mjs';
 import {activePageResearch,pageModelKeyAllowed} from './research-page-budget.mjs';
 import {beginPageRound,currentPageRound,publicationPermit,pagePublicationBinding,appendPagePermit,pageAuthorityInstalled} from './research-page-authority.mjs';
-import {recoveryHeadForRun,researchRecoveryWindow,researchRecoveryAccounting,recordResearchRecoveryOperation,appendResearchRecoveryGrant,assertResearchRecovery} from './research-recovery.mjs';
-import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget,continuationWindow,LAYERED_BUDGET_POLICY,researchSecondsWithin,RESEARCH_SECONDS_EPSILON} from './research-budget.mjs';
+import {recoveryHeadForRun,researchRecoveryAccounting,appendResearchRecoveryGrant,assertResearchRecovery} from './research-recovery.mjs';
+import {isRepositoryResearchPlan,isLayeredResearchPlan,operationBudget,LAYERED_BUDGET_POLICY,researchSecondsWithin,RESEARCH_SECONDS_EPSILON} from './research-budget.mjs';
 // Host authority for a disposable research client. Replies are observations;
 // only a newly committed operation intent can grant one external dispatch.
 import {randomUUID} from 'node:crypto';
@@ -846,8 +846,8 @@ function researchContinuationAuthority(db,run,plan,now){
  if(!isLayeredResearchPlan(plan)&&!head)return null;
  need(installed,'layered_budget_not_installed');
  const limits=isLayeredResearchPlan(plan)?plan.limits:{max_attempts_per_source:plan.limits.max_attempts_per_source,max_attempts_per_model:plan.limits.max_attempts_per_model,source_attempt_timeout_seconds:plan.limits.operation_timeout_seconds,model_stage_timeout_seconds:plan.limits.total_budget_seconds,total_budget_seconds:plan.limits.total_budget_seconds};
- const window=head?researchRecoveryWindow(head,now):{...continuationWindow(now),active:true};
- return {policy:LAYERED_BUDGET_POLICY,grant_id:head?.grant.grant_id??'plan:'+run.plan_hash,grant_sha256:head?.sha256??null,limits,window};
+ const active=!head||now>=head.grant.effective_not_before;
+ return {policy:LAYERED_BUDGET_POLICY,grant_id:head?.grant.grant_id??'plan:'+run.plan_hash,grant_sha256:head?.sha256??null,limits,active};
 }
 function effectiveResearchBudget(db,run,plan,now,cache){
  const authority=researchContinuationAuthority(db,run,plan,now);
@@ -865,19 +865,28 @@ function effectiveResearchBudget(db,run,plan,now,cache){
 }
 function budgetObservation(budget){
  if(!budget)return null;
- const {operations,...observation}=budget;
+ // Existing delivery clients read this flag. There is no scheduling interval.
+ const {operations,active,...observation}=budget;
+ observation.window={active};
  const counts=map=>Object.fromEntries(['source','model'].map(kind=>[kind,Object.entries(map).filter(([key])=>JSON.parse(key)[0]===kind).reduce((n,[,value])=>n+value,0)]));
  observation.accounting={...budget.accounting,successful_attempts:counts(budget.accounting.successful_attempts),failed_attempts:counts(budget.accounting.failed_attempts),unknown_attempts:counts(budget.accounting.unknown_attempts)};
  return observation;
 }
-export function researchOperationDispatchValid(db,run,op,now){
+// A withheld intent may have been resumed by a later owner. The original
+// operation stays unchanged, so use its last committed dispatch receipt.
+function latestDispatch(db,op){
+ return db.prepare("SELECT json_extract(result,'$.run.epoch') AS epoch,json_extract(result,'$.recovery_grant_id') AS grant_id FROM research_control_commands WHERE request_id=? AND json_extract(result,'$.dispatch_granted')=1 AND EXISTS(SELECT 1 FROM json_each(result,'$.operations') WHERE json_extract(value,'$.operation_id')=?) ORDER BY rowid DESC LIMIT 1").get(op.request_id,op.operation_id);
+}
+export function researchOperationDispatchValid(db,run,op,now,resuming=false){
+ if(now>=run.lease_until)return false;
  if(op.kind==='native')return !recoveryForOperation(db,run.request_id,op.operation_id);
  const plan=JSON.parse(Buffer.from(run.plan)),budget=researchContinuationAuthority(db,run,plan,now);
  const scope=activePageResearch(db,run,plan);
  if(!scope.active||(op.kind==='model'&&!pageModelKeyAllowed(scope,op.operation_key)))return false;
  if(!budget)return now<run.started_at+plan.limits.total_budget_seconds*1000;
- const link=db.prepare('SELECT * FROM research_recovery_operations WHERE operation_id=? ORDER BY window_start DESC LIMIT 1').get(op.operation_id);
- return !!link&&link.request_id===run.request_id&&link.grant_id===budget.grant_id&&budget.window.active&&link.window_start===(budget.window.start??budget.window.window_start??budget.window.not_before)&&now>=link.window_start&&now<budget.window.deadline;
+ if(!budget.active||resuming||!budget.grant_sha256)return budget.active;
+ const bound=latestDispatch(db,op)?.grant_id??db.prepare('SELECT grant_id FROM research_recovery_operations WHERE request_id=? AND operation_id=? ORDER BY rowid DESC LIMIT 1').get(run.request_id,op.operation_id)?.grant_id;
+ return bound===budget.grant_id;
 }
 function view(run){return run?{request_id:run.request_id,report_date:run.report_date,owner_id:run.owner_id,epoch:run.epoch,revision:run.revision,lease_until:run.lease_until,started_at:run.started_at,charged_seconds:run.charged_seconds,plan_hash:run.plan_hash,inputs_hash:run.inputs_hash,checkpoint_hash:run.checkpoint_hash,permit:run.permit?JSON.parse(run.permit):null}:null;}
 const load=(db,id)=>db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(id);
@@ -964,7 +973,7 @@ function apply(db,c,now,config,commandHash,direct=false){
  if(['archive_recovery_begin','archive_recovery_chunk','archive_recovery_commit'].includes(c.action)){
   recovery=applyArchiveRecovery(db,c,commandHash);
  }else if(c.action==='page_begin'){
-  need(budget?.window.active,'research_continuation_not_due');
+  need(budget?.active,'research_continuation_not_due');
   beginPageRound(db,run,c.args,now);
  }else if(c.action==='recovery_grant'){
   need(exact(c.args,'grant_base64')&&typeof c.args.grant_base64==='string','recovery_fields');
@@ -1018,7 +1027,7 @@ function apply(db,c,now,config,commandHash,direct=false){
      need(researchSecondsWithin(succeeded+op.max_seconds,budget.limits.model_stage_timeout_seconds),'model_stage_budget');
     }else need(op.input===null,'research_operation_input');
     if(budget){
-     need(budget.window.active,'research_continuation_not_due');
+     need(budget.active,'research_continuation_not_due');
      const key=JSON.stringify([op.kind,op.key]),successes=(budget.accounting.successful_attempts[key]??0)+(op.kind==='source'?budget.operations.filter(item=>item.kind==='source'&&item.operation_key===op.key&&classifiedResult(db,run,item,cache)?.outcome==='not_dispatched').length:0);
      const unresolved=budget.operations.some(item=>item.kind===op.kind&&item.operation_key===op.key&&(!classifiedResult(db,run,item,cache)||(item.elapsed_seconds===null&&classifiedResult(db,run,item,cache)?.outcome!=='not_dispatched')));
      need(!unresolved,'research_original_result_unknown');
@@ -1026,9 +1035,11 @@ function apply(db,c,now,config,commandHash,direct=false){
      need(researchSecondsWithin(budget.accounting.success_seconds+budget.accounting.reserved_seconds+op.max_seconds,budget.limits.total_budget_seconds),'time_budget');
      // Reserve against the same accounting snapshot for every member of a batch.
      budget.accounting.reserved_seconds+=op.max_seconds;
-     const windowStart=budget.window.start??budget.window.window_start??budget.window.not_before;
-     const count=db.prepare('SELECT count(DISTINCT x.operation_id) AS n FROM research_recovery_operations x JOIN research_control_ops o ON o.operation_id=x.operation_id WHERE x.request_id=? AND x.window_start=? AND o.kind=? AND o.operation_key=?').get(c.request_id,windowStart,op.kind,op.key).n;
-     need(count<2,'research_window_attempts_exhausted');
+     // Bound automatic retries by the current execution, not the clock.
+     const failures=budget.operations.filter(item=>item.kind===op.kind&&item.operation_key===op.key&&
+      classifiedResult(db,run,item,cache)?.outcome==='failed'&&
+      (item.epoch===run.epoch||latestDispatch(db,item)?.epoch===run.epoch));
+     need(failures.length<2,'research_retry_exhausted');
     }else{
      need(now<run.started_at+plan.limits.total_budget_seconds*1000,'research_deadline');
      need(op.kind==='source'?string(op.key,HASH)&&used<plan.limits.max_attempts_per_source:pageModelKeyAllowed(activePageResearch(db,run,plan),op.key)&&used<plan.limits.max_attempts_per_model,'attempt_budget');
@@ -1038,8 +1049,6 @@ function apply(db,c,now,config,commandHash,direct=false){
    }
    db.prepare("INSERT INTO research_control_ops VALUES(?,?,?,?,?,?,?,?,?,'intent',NULL,NULL,NULL,NULL)").run(op.operation_id,c.request_id,op.kind,op.key,op.input_sha256,JSON.stringify(op.input),c.owner_id,c.epoch,op.max_seconds);
    if(budget&&op.kind!=='native'){
-    const windowStart=budget.window.start??budget.window.window_start??budget.window.not_before;
-    recordResearchRecoveryOperation(db,{operation_id:op.operation_id,request_id:c.request_id,grant_id:budget.grant_id,window_start:windowStart},now);
     budget.operations.push({...op,operation_key:op.key,phase:'intent',reserved_seconds:op.max_seconds});
    }
    grants.push({operation_id:op.operation_id,kind:op.kind,key:op.key,input_sha256:op.input_sha256});
@@ -1075,14 +1084,8 @@ function apply(db,c,now,config,commandHash,direct=false){
   need(!directDispatchRecorded(db,operation_id)&&!clock.get(c.request_id,editorClockId(operation_id,'start'),editorClockId(operation_id,'finish')),
    'editor_recovery_execution_recorded');
   const scope=activePageResearch(db,run,plan);
-  need(run.permit===null&&scope.active&&pageModelKeyAllowed(scope,'editor')&&(!budget||budget.window.active),'research_continuation_not_due');
-  const deadline=budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000;
-  const requiredMs=Math.min(LEASE_MS,Math.max(60000,op.reserved_seconds*1000));
-  need(deadline-now>=requiredMs,'editor_recovery_window_too_short');
-  if(budget){
-   const windowStart=budget.window.start??budget.window.window_start??budget.window.not_before;
-   recordResearchRecoveryOperation(db,{operation_id,request_id:c.request_id,grant_id:budget.grant_id,window_start:windowStart},now);
-  }
+  need(run.permit===null&&scope.active&&pageModelKeyAllowed(scope,'editor')&&(!budget||budget.active),'research_continuation_not_due');
+  if(!budget)need(now+Math.min(LEASE_MS,Math.max(60000,op.reserved_seconds*1000))<=run.started_at+plan.limits.total_budget_seconds*1000,'research_deadline');
   // Moving the original intent keeps its accounting row and successful-attempt limit.
   db.prepare('UPDATE research_control_ops SET owner_id=?,epoch=? WHERE operation_id=?').run(c.owner_id,c.epoch,operation_id);
   grants=[member];
@@ -1096,21 +1099,13 @@ function apply(db,c,now,config,commandHash,direct=false){
    const hash=JSON.parse(op.input).archive_sha256;
    need(!db.prepare("SELECT 1 FROM research_archives WHERE request_id=? AND hash=? AND file_id='t4-sha256:'||hash").get(c.request_id,hash),'archive_already_received_on_host');
   }
-  if(!budget)need(researchOperationDispatchValid(db,run,op,now),'research_deadline');
+  need(researchOperationDispatchValid(db,run,op,now,true),budget?'research_continuation_not_due':'research_deadline');
   const events=[];
   for(const event of db.prepare('SELECT source_ts,phase,reply_text FROM research_control_events WHERE reply_text IS NOT NULL').iterate()){
    const reply=JSON.parse(event.reply_text.slice('!ai-research control-receipt '.length));
    if((reply.dispatch_granted||reply.grant_expired)&&reply.operations?.some(item=>item.operation_id===op.operation_id))events.push({source_ts:event.source_ts,phase:event.phase,dispatch_granted:reply.dispatch_granted});
   }
   need(events.length>0&&events.every(event=>event.phase==='ready'||event.phase==='superseded'||event.phase==='sent'&&event.dispatch_granted===false),'resume_dispatch_not_proven_unstarted');
-  if(budget&&op.kind!=='native'){
-   const scope=activePageResearch(db,run,plan);
-   need(budget.window.active&&scope.active&&(op.kind!=='model'||pageModelKeyAllowed(scope,op.operation_key)),'research_continuation_not_due');
-   const windowStart=budget.window.start??budget.window.window_start??budget.window.not_before;
-   const count=db.prepare('SELECT count(DISTINCT x.operation_id) AS n FROM research_recovery_operations x JOIN research_control_ops o ON o.operation_id=x.operation_id WHERE x.request_id=? AND x.window_start=? AND o.kind=? AND o.operation_key=? AND o.operation_id!=?').get(c.request_id,windowStart,op.kind,op.operation_key,op.operation_id).n;
-   need(count<2,'research_window_attempts_exhausted');
-   recordResearchRecoveryOperation(db,{operation_id:op.operation_id,request_id:c.request_id,grant_id:budget.grant_id,window_start:windowStart},now);
-  }
   for(const event of events)if(event.phase==='ready')db.prepare("UPDATE research_control_events SET phase='superseded' WHERE source_ts=?").run(event.source_ts);
   grants=[{operation_id:op.operation_id,kind:op.kind,key:op.operation_key,input_sha256:op.input_hash}];
  }else if(c.action==='settle'){
@@ -1201,15 +1196,19 @@ function apply(db,c,now,config,commandHash,direct=false){
  }
  const lease=run.owner_id===c.owner_id&&run.epoch===c.epoch&&run.lease_until>now?now+LEASE_MS:run.lease_until;
  db.prepare('UPDATE research_control_runs SET revision=revision+1,lease_until=? WHERE request_id=?').run(lease,c.request_id);
+ // A model can start within 60s and finish its reservation under a renewed lease.
+ // Source dispatch and lease fencing are checked independently at consumption.
  const directGrant=direct&&grants.length?{
   transport:'t4_direct_control_v1',issued_at:(now/1000).toFixed(6),
   ...(grants.some(op=>op.kind==='source')?{source_dispatch_version:DIRECT_SOURCE_DISPATCH_VERSION}:{}),
   ...(c.action===EDITOR_RECOVERY_ACTION||(c.action==='reserve'&&c.args.editor_clock_version===DIRECT_EDITOR_CLOCK_VERSION)?
    {editor_clock_version:DIRECT_EDITOR_CLOCK_VERSION}:{}),
   ...(c.action===EDITOR_RECOVERY_ACTION?{replaces_command_id:c.args.original_command_id}:{}),
-  dispatch_deadline_ms:grants.some(op=>op.kind!=='native')?(budget?.window.deadline??run.started_at+plan.limits.total_budget_seconds*1000):lease
+  dispatch_deadline_ms:!budget&&grants.some(op=>op.kind!=='native')?run.started_at+plan.limits.total_budget_seconds*1000:
+   grants.some(op=>op.kind==='model')?now+60000+budget.limits.model_stage_timeout_seconds*1000:lease
  }:null;
- return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,...(directGrant?{direct_grant:directGrant}:{}),...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};
+ return {status:'committed',run:view(load(db,c.request_id)),page_round:currentPageRound(db,c.request_id),dispatch_granted:grants.length>0,operations:grants,
+  ...(grants.length&&budget?.grant_sha256?{recovery_grant_id:budget.grant_id}:{}),...(directGrant?{direct_grant:directGrant}:{}),...(recovery?{recovery}: {}),...publicationCapabilities,...settlementCapabilities};
 }
 const DIRECT_CONTROL=Symbol('authenticated host control');
 export function researchCommandReceipt(db,id,commandId){
