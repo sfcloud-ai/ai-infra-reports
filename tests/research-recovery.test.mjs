@@ -1,25 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {appendResearchRecoveryGrant,readResearchRecoveryHead,researchRecoveryAccounting,nextResearchContinuationAt,installResearchRecovery,approveResearchRecoveryGrant} from '../scripts/research-recovery.mjs';
+import {appendResearchRecoveryGrant,readResearchRecoveryHead,researchRecoveryAccounting,installResearchRecovery,approveResearchRecoveryGrant} from '../scripts/research-recovery.mjs';
 const now=Date.parse('2026-11-13T01:10:00Z'),plan_hash='a'.repeat(64),generation='original-generation';
-const context={request_id:'morning-20261113-r1',plan_hash,generation,plan:{limits:{total_budget_seconds:3600}}};
+const context={request_id:'morning-20261113-r1',plan_hash,generation,plan:{schema_version:'research_plan_v3',limits:{total_budget_seconds:3600}}};
 function fixture(){const db=new DatabaseSync(':memory:');installResearchRecovery(db,"test-install",now);return db;}
-function grant(overrides={}){return {schema_version:'research_recovery_grant_v1',grant_id:'11111111-1111-4111-8111-111111111111',request_id:context.request_id,generation,plan_hash,previous_sha256:null,authorization_reference:'owner-message-confirmed',effective_not_before:nextResearchContinuationAt(now),window_seconds:3600,failed_attempts_consume_success_budget:false,continuation_policy:'hourly_20_until_complete',...overrides};}
+function grant(overrides={}){return {schema_version:'research_recovery_grant_v2',grant_id:'11111111-1111-4111-8111-111111111111',request_id:context.request_id,generation,plan_hash,authorization_reference:'owner-message-confirmed',...overrides};}
 const bytes=g=>Buffer.from(JSON.stringify(g));
 function approvedAppend(db,b,c,o){if(o.authorizationVerified)approveResearchRecoveryGrant(db,b,JSON.parse(b).authorization_reference,Math.min(o.now,now));return appendResearchRecoveryGrant(db,b,c,o);}
 
 test('grant preserves exact bytes and original context; duplicate exact bytes idempotent',()=>{const db=fixture(),b=bytes(grant());const stored=approvedAppend(db,b,context,{now,authorizationVerified:true});assert.equal(stored.already_stored,false);assert.deepEqual(Buffer.from(db.prepare('SELECT bytes FROM research_recovery_grants').get().bytes),b);assert.equal(approvedAppend(db,b,context,{now:now+1e7,authorizationVerified:true}).already_stored,true);assert.deepEqual(readResearchRecoveryHead(db,context.request_id).grant,grant());});
-test('authorization required and immutable bindings prevent cross-request recovery',()=>{const db=fixture();assert.throws(()=>approvedAppend(db,bytes(grant()),context,{now}),/unverified/);for(const patch of [{request_id:'other'},{plan_hash:'b'.repeat(64)},{generation:'new'},{window_seconds:3601},{effective_not_before:now}])assert.throws(()=>approvedAppend(db,bytes(grant(patch)),context,{now,authorizationVerified:true}));});
-test('chain must extend head and changed grant id cannot overwrite',()=>{const db=fixture();const first=approvedAppend(db,bytes(grant()),context,{now,authorizationVerified:true});assert.throws(()=>approvedAppend(db,bytes(grant({authorization_reference:'other-ref'})),context,{now,authorizationVerified:true}),/id_used/);const second=grant({grant_id:'22222222-2222-4222-8222-222222222222'});assert.throws(()=>approvedAppend(db,bytes(second),context,{now,authorizationVerified:true}),/head_changed/);second.previous_sha256=first.sha256;approvedAppend(db,bytes(second),context,{now,authorizationVerified:true});assert.equal(db.prepare('SELECT count(*) n FROM research_recovery_grants').get().n,2);});
-test('legacy scheduled grant cannot backdate approval',()=>{
- assert.equal(nextResearchContinuationAt(Date.parse('2026-11-13T01:20:00Z')),Date.parse('2026-11-13T02:20:00Z'));
+test('authorization required and immutable bindings prevent cross-request recovery',()=>{const db=fixture();assert.throws(()=>approvedAppend(db,bytes(grant()),context,{now}),/unverified/);for(const patch of [{request_id:'other'},{plan_hash:'b'.repeat(64)},{generation:'new'},{window_seconds:3601},{effective_not_before:now}])assert.throws(()=>appendResearchRecoveryGrant(db,bytes(grant(patch)),context,{now}),/recovery_(binding|fields)/);});
+test('one original legacy approval cannot be replaced or issued to a layered plan',()=>{
+ const db=fixture(),b=bytes(grant());
+ const other=bytes(grant({grant_id:'22222222-2222-4222-8222-222222222222'}));
+ const approve=raw=>approveResearchRecoveryGrant(db,raw,grant().authorization_reference,now);
+ assert.equal(approve(b).already_approved,false);
+ assert.throws(()=>approve(other),/recovery_approval_conflict/);
+ appendResearchRecoveryGrant(db,b,context,{now});
+ assert.throws(()=>approve(other),/recovery_approval_conflict/);
+ assert.equal(approve(b).already_approved,true);
+ assert.equal(db.prepare('SELECT count(*) n FROM research_recovery_authorizations').get().n,1);
+ assert.throws(()=>appendResearchRecoveryGrant(db,b,{...context,plan:{schema_version:'research_plan_v4'}},{now}),/legacy_plan_required/);
+ assert.deepEqual(readResearchRecoveryHead(db,context.request_id).grant,grant());
+ db.close();
 });
 test('only authenticated known failures release success quota; unknown retains reservation',()=>{const base={kind:'model',operation_key:'research',phase:'acknowledged',reserved_seconds:180,elapsed_seconds:189.45,result_archive:'a'.repeat(64),result_file:'b'.repeat(64)};const classify=op=>({authenticated:true,archive_sha256:op.result_archive,file_sha256:op.result_file,outcome:op.outcome});const result=researchRecoveryAccounting([{...base,outcome:'failed'},{...base,phase:'unknown',outcome:'failed'},{...base,outcome:'success',elapsed_seconds:100}],classify);assert.equal(result.failed_seconds,189.45);assert.equal(result.success_seconds,100);assert.equal(result.reserved_seconds,189.45);assert.equal(result.failed_attempts['["model","research"]'],1);assert.equal(result.successful_attempts['["model","research"]'],1);assert.equal(researchRecoveryAccounting([base],()=>({authenticated:false,outcome:'failed'})).reserved_seconds,189.45);});
 test('missing actual time never becomes zero successful duration',()=>{const op={kind:'source',operation_key:'x',phase:'acknowledged',reserved_seconds:180,elapsed_seconds:null,result_archive:'a'.repeat(64),result_file:'b'.repeat(64)};const r=researchRecoveryAccounting([op],()=>({authenticated:true,archive_sha256:op.result_archive,file_sha256:op.result_file,outcome:'success'}));assert.equal(r.timing_unknown,true);assert.equal(r.reserved_seconds,180);});
 
 test('installation idempotent and partial/altered schema rejected',()=>{const db=fixture();assert.equal(installResearchRecovery(db,'again',now),false);db.exec('DROP TABLE research_recovery_operations');assert.throws(()=>installResearchRecovery(db,'again',now),/schema_mismatch/);});
-test('caller boolean cannot authorize and delayed exact approved append keeps intended schedule',()=>{const db=fixture(),b=bytes(grant());assert.throws(()=>appendResearchRecoveryGrant(db,b,context,{now,authorizationVerified:true}),/unverified/);approveResearchRecoveryGrant(db,b,grant().authorization_reference,now);const r=appendResearchRecoveryGrant(db,b,context,{now:now+7200000});assert.equal(r.grant.effective_not_before,grant().effective_not_before);});
+test('caller boolean cannot authorize and delayed exact intake keeps the actual receipt time',()=>{const db=fixture(),b=bytes(grant());assert.throws(()=>appendResearchRecoveryGrant(db,b,context,{now,authorizationVerified:true}),/unverified/);approveResearchRecoveryGrant(db,b,grant().authorization_reference,now);const r=appendResearchRecoveryGrant(db,b,context,{now:now+7200000});assert.equal(readResearchRecoveryHead(db,r.grant.request_id).created_at,now+7200000);});
 test('failed with missing elapsed remains unknown and reserved',()=>{const op={kind:'model',operation_key:'research',phase:'acknowledged',reserved_seconds:180,elapsed_seconds:null,result_archive:'a'.repeat(64),result_file:'b'.repeat(64)};const r=researchRecoveryAccounting([op],()=>({authenticated:true,archive_sha256:op.result_archive,file_sha256:op.result_file,outcome:'failed'}));assert.equal(r.reserved_seconds,180);assert.equal(r.timing_unknown,true);assert.equal(r.failed_attempts['["model","research"]'],undefined);assert.equal(r.unknown_attempts['["model","research"]'],1);});
 
 test('repeated offline approval remains idempotent after its start',()=>{const db=fixture(),b=bytes(grant());approveResearchRecoveryGrant(db,b,grant().authorization_reference,now);assert.equal(approveResearchRecoveryGrant(db,b,grant().authorization_reference,now+7200000).already_approved,true);});
@@ -31,9 +41,9 @@ test('unknown outcome retains observed elapsed if greater than original reservat
 });
 
 test('legacy grant preserves a smaller successful-work quota',()=>{
- const db=fixture(),small={...context,plan:{limits:{total_budget_seconds:900}}},original=JSON.stringify(small);
+ const db=fixture(),small={...context,plan:{schema_version:'research_plan_v3',limits:{total_budget_seconds:900}}},original=JSON.stringify(small);
  const result=approvedAppend(db,bytes(grant()),small,{now,authorizationVerified:true});
- assert.equal(result.grant.window_seconds,3600);assert.equal(JSON.stringify(small),original);
+ assert.deepEqual(result.grant,grant());assert.equal(JSON.stringify(small),original);
  assert.equal(small.plan.limits.total_budget_seconds,900);
  db.close();
 });
@@ -41,37 +51,4 @@ test('well formed grant without installed layer is explicitly rejected without c
  const db=new DatabaseSync(':memory:'),before=db.prepare('SELECT name,sql FROM sqlite_master ORDER BY name').all();
  assert.throws(()=>appendResearchRecoveryGrant(db,bytes(grant()),context,{now}),{researchControlCode:'recovery_layer_not_installed'});
  assert.deepEqual(db.prepare('SELECT name,sql FROM sqlite_master ORDER BY name').all(),before);db.close();
-});
-
-const immediateGrant=(overrides={})=>grant({continuation_policy:'immediate_once_then_hourly_20_until_complete',effective_not_before:now,...overrides});
-test('immediate approval binds true now and Shanghai report date; exact retry is idempotent',()=>{
- const db=fixture(),g=immediateGrant(),b=bytes(g);
- for(const offset of [-1,1])assert.throws(()=>approveResearchRecoveryGrant(db,bytes(immediateGrant({effective_not_before:now+offset})),g.authorization_reference,now),/immediate_time/);
- const wrongDate=immediateGrant({request_id:'morning-20261112-r1'});
- assert.throws(()=>approveResearchRecoveryGrant(db,bytes(wrongDate),g.authorization_reference,now),/immediate_time/);
- assert.equal(approveResearchRecoveryGrant(db,b,g.authorization_reference,now).already_approved,false);
- assert.equal(approveResearchRecoveryGrant(db,b,g.authorization_reference,now+86400000).already_approved,true);
- const another=immediateGrant({grant_id:'22222222-2222-4222-8222-222222222222',effective_not_before:now+1});
- assert.throws(()=>approveResearchRecoveryGrant(db,bytes(another),g.authorization_reference,now+1),/immediate_used/);
- assert.equal(approveResearchRecoveryGrant(db,bytes(grant()),g.authorization_reference,now).already_approved,false);
- db.close();
-});
-test('delayed immediate intake retains exact initial time; approval timestamp mismatch rejected',()=>{
- const db=fixture(),g=immediateGrant(),b=bytes(g);
- approveResearchRecoveryGrant(db,b,g.authorization_reference,now);
- const stored=appendResearchRecoveryGrant(db,b,context,{now:now+7200000});
- assert.equal(stored.grant.effective_not_before,now);
- assert.equal(readResearchRecoveryHead(db,context.request_id).created_at,now+7200000);
- assert.deepEqual(Buffer.from(db.prepare('SELECT bytes FROM research_recovery_grants').get().bytes),b);
- db.close();
- const other=fixture();approveResearchRecoveryGrant(other,b,g.authorization_reference,now);
- other.prepare('UPDATE research_recovery_authorizations SET approved_at=?').run(now-1);
- assert.throws(()=>appendResearchRecoveryGrant(other,b,context,{now}),/not_before/);other.close();
-});
-test('immediate approval uses Shanghai midnight, not UTC report date',()=>{
- const db=fixture(),at=Date.parse('2026-11-12T16:00:00Z'),g=immediateGrant({effective_not_before:at});
- assert.equal(approveResearchRecoveryGrant(db,bytes(g),g.authorization_reference,at).already_approved,false);
- const other=fixture(),before=at-1;
- assert.throws(()=>approveResearchRecoveryGrant(other,bytes(immediateGrant({effective_not_before:before})),g.authorization_reference,before),/immediate_time/);
- db.close();other.close();
 });

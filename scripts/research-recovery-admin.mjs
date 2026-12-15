@@ -7,7 +7,7 @@ import {assertResearchControl} from './research-control.mjs';
 import {installResearchRecovery,approveResearchRecoveryGrant,validateResearchRecoveryGrant} from './research-recovery.mjs';
 import {requireThat} from './report-handoff.mjs';
 export async function administerRecovery(configFile,action,reference,grantFile=null,now=null){
- requireThat(['--install','--approve','--approve-now'].includes(action),'Use --install, --approve or --approve-now');
+ requireThat(['--install','--approve'].includes(action),'Use --install or --approve');
  const config=JSON.parse(await privateFile(configFile,65536));validateConfig(config);await privateDirectory(config.state_dir);
  const bytes=grantFile?await privateFile(grantFile,65536):null;
  return withLockedHandoffState(config,async state=>{
@@ -19,16 +19,10 @@ export async function administerRecovery(configFile,action,reference,grantFile=n
     result={installed:installResearchRecovery(db,reference,approvedAt)};
    }else{
     requireThat(bytes!==null,'Original grant bytes required');const grant=JSON.parse(bytes);
-    if(action==='--approve-now'){
-     requireThat(grant.continuation_policy==='immediate_once_then_hourly_20_until_complete'&&grant.effective_not_before===null,'Immediate approval requires an unstamped immediate template');
-     grant.effective_not_before=approvedAt;
-    }
-    const approvedBytes=action==='--approve-now'?Buffer.from(JSON.stringify(grant)):bytes;
     const run=db.prepare('SELECT * FROM research_control_runs WHERE request_id=?').get(grant.request_id);
     requireThat(run&&run.permit===null&&!db.prepare('SELECT 1 FROM jobs WHERE id=?').get(grant.request_id)&&!db.prepare('SELECT 1 FROM slack_staged_bundles WHERE request_id=?').get(grant.request_id),'Recovery requires the original unfinished research task');
     validateResearchRecoveryGrant(grant,{request_id:run.request_id,generation:config.research_control.generation,plan_hash:run.plan_hash,plan:JSON.parse(Buffer.from(run.plan))});
-    result=approveResearchRecoveryGrant(db,approvedBytes,reference,approvedAt);
-    if(action==='--approve-now')result={...result,approved_at:approvedAt,grant_base64:approvedBytes.toString('base64')};
+    result=approveResearchRecoveryGrant(db,bytes,reference,approvedAt);
    }
    db.exec('COMMIT');return result;
   }catch(error){db.exec('ROLLBACK');throw error;}
@@ -36,6 +30,6 @@ export async function administerRecovery(configFile,action,reference,grantFile=n
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [config,action,reference,grant,...extra]=process.argv.slice(2);
- if(extra.length||!config||!reference)throw Error('Usage: research-recovery-admin.mjs CONFIG --install REFERENCE | CONFIG --approve REFERENCE GRANT | CONFIG --approve-now REFERENCE UNSTAMPED_GRANT');
+ if(extra.length||!config||!reference)throw Error('Usage: research-recovery-admin.mjs CONFIG --install REFERENCE | CONFIG --approve REFERENCE GRANT');
  process.stdout.write(JSON.stringify(await administerRecovery(config,action,reference,grant??null))+'\n');
 }
