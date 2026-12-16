@@ -3082,6 +3082,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-16/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-17",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-17",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。多家官站中断，默认分支提交、具身目录及跨仓检索未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "GPU 服务｜GLM-5.3-Flash 把稀疏 KV 放入主存，循环状态留在 GPU",
+          "summary": "8 张 H200 上，解码侧 GPU KV 预算相同，HiSparse 让逻辑容量增加约 89%。回退请求还要单独保存草稿状态。",
+          "sha256": "004ac195e764606c2a20cf587fe61e5736867c5cd2579c679bca5ce4c31a9cc5",
+          "path": "reports/2026-12-17/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件｜GB300 缩短逐词等待，ROCm 解码跳过窗口外的块",
+          "summary": "GB300 服务对照给出 P90 逐词时延，MI325X 和 MI355X 的滑窗结果只计解码内核。",
+          "sha256": "f74f4f9e4f13732323fd0b7a80b23403cfa1355a960afe9366c015e09ce4a26d",
+          "path": "reports/2026-12-17/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型架构｜DSA 多步草稿共用一份图元数据",
+          "summary": "相同 KV 长度的投机步骤可复用调度与 top-k 计划。作者测得准备时间缩短，单请求解码速度基本不变。",
+          "sha256": "b1f637ee3d290050cfdf3c79ba305de625cba65368afa0d12c546493b70f63fe",
+          "path": "reports/2026-12-17/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "具身训练｜Jetson 运行策略，RTX 工作站模拟工厂",
+          "summary": "NVIDIA 将训练、边缘推理和环境仿真分开。两篇回看论文另有家具装配与接触操作的实机对照。",
+          "sha256": "d51025cf783af9a69e40058f95652d63f0fbcb9de04a9eada34ef1c4cbda865b",
+          "path": "reports/2026-12-17/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "小模型｜Qwen4 单请求优化进入 SGLang 主线",
+          "summary": "作者报告，在 120K 输入的单卡对照中，作者报告 MTP 提速 32.9%，DFlash2 提速 2.3%。两组都显式指定 Marlin。",
+          "sha256": "3c78aa9d86acd6ac85a397f63fb8a446510f97f25f2320b94b465177990b23fa",
+          "path": "reports/2026-12-17/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎｜vLLM 在握手和抢占时检查缓存能否复用",
+          "summary": "NIXL 增加主模型版本检查，优先级调度清理尚未计算的块。SGLang 另有草稿恢复和预填充分层改动。",
+          "sha256": "382633bdbbfbad3a203f05751a02aab971a472b384f7c5b59290b7513cdb4dea",
+          "path": "reports/2026-12-17/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-17/"
     }
   ],
   "entries": [
@@ -10360,6 +10413,158 @@
       "article_id": "inference-engines",
       "fingerprint": "2cc2497082c87b27f8eea48362027e3a65ba65cd529449ff1a616092013abe44",
       "date": "2026-12-16",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-sglang-pr-43533",
+      "event_key": "sglang-pr-43533",
+      "title": "GLM 混合状态分层",
+      "summary": "8 张 H200 上，固定解码 GPU KV 预算后逻辑容量增加约 89%，KDA 状态仍驻卡。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/43533/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/zai-org/GLM-5.3-Flash/raw/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/README.md"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "5cf0ecec3df1ac83db10f743f0390e5565fac9f0b406b6f2c698e64db71da67c",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-sglang-pr-44899",
+      "event_key": "sglang-pr-44899",
+      "title": "回退时保存独立草稿池",
+      "summary": "SGLang 解码侧 cpu_tensor 备份覆盖 EAGLE 和 MTP 独立池。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/44899/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "c8ac03791c8fa2fba6a043144e81716328811080d0be86acc6d6edb7361c7f7b",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-vllm-pr-74055",
+      "event_key": "vllm-pr-74055",
+      "title": "Mamba 卸载按实际步幅寻址",
+      "summary": "修复块间有填充时的偏移错误，端到端验证使用 qwen4 镜像与附加改动。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74055/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "4906ca462a506410171cb9081f6b8b86de8f689f76fed0640ce000cb6d93409b",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-sglang-pr-56632",
+      "event_key": "sglang-pr-56632",
+      "title": "GB300 提前预取 mHC 权重",
+      "summary": "并发 2,000 的服务对照中，P90 每输出词元耗时从 2.2812 降至 2.2020 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56632/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "f26f95714491e6051a143aa8c2d1a687bd72aaad29c5cdb0d19133f83180ac80",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-vllm-pr-71151",
+      "event_key": "vllm-pr-71151",
+      "title": "ROCm 分页解码跳过窗外块",
+      "summary": "128K 上下文、批量 32、窗口 128，MI325X 与 MI355X 的解码内核耗时均下降。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71151/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "faf0a1210879cce5ecf78a39085e3876949fa4a252d8171659616657574fdbdb",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-sglang-pr-56653",
+      "event_key": "sglang-pr-56653",
+      "title": "DSA 草稿步骤共用图元数据",
+      "summary": "相同 KV 长度下复用调度计划，GB300 单请求对照仍约为 463 token/s。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56653/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=3&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "3b09a2a5ade2c6b741977d46f5bd38692245580d3aef1bd02ee8c47a4c3102d4",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-nvidia-jetson-pgfr-reference-20261216",
+      "event_key": "nvidia-jetson-pgfr-reference-20261216",
+      "title": "Jetson 与 RTX 分担边缘推理和工厂仿真",
+      "summary": "AGX Thor 执行策略，RTX 工作站运行 Isaac Sim，训练另行完成。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/build-your-next-ai-project-using-open-models-on-nvidia-jetson/"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "f472070e05cf515117d0e35836492ad568ef4bfdfe691050316fd946f58f802e",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-sglang-pr-58344",
+      "event_key": "sglang-pr-58344",
+      "title": "Qwen4 单请求优化从专用分支移入 main",
+      "summary": "单卡 120K 输入、Marlin 与第三方 NVFP4 权重，作者报告 MTP 和 DFlash2 输出速度分别提高 32.9% 和 2.3%。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/58344/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/raw/96ea0a8503cae69ab63ba4710bce595e50d2998e/README.md",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "7f17d3520dc40bf7cd78cb07c51faff8817592caa6948ef6392714de6b7e878a",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-vllm-pr-70676",
+      "event_key": "vllm-pr-70676",
+      "title": "NIXL 检查主模型版本",
+      "summary": "主模型显式指定且已解析的 revision 按提交比较，双方都未指定时忽略 Hub 提交差异。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70676/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "82cdfa2992273422d39f750e59abde0100b6fdb3441a0d7740a0bd0405e390ae",
+      "date": "2026-12-17",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-17-vllm-pr-73405",
+      "event_key": "vllm-pr-73405",
+      "title": "抢占时移除未计算的缓存块",
+      "summary": "优先级调度同轮分配后被抢占的块不再误命中，作者的 CPU 替代回归四项通过。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73405/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "cb814bafe8662fc428105d226e508f42a62372deccd7b69ce167dc4da47b940a",
+      "date": "2026-12-17",
       "revision": 1
     }
   ]
