@@ -1,0 +1,164 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-18",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-18",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分公告中断或仅有日期，提交、具身目录和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "GPU 服务｜GB10 加快 KV 传输，Engram 分片减少静态表副本",
+      "summary": "两台 DGX Spark 的传输提速只发生在交接环节。四台 L20Y 主机节约的则是不可变表的常驻空间。",
+      "sha256": "e50c52146f5666aeb4615ad7f9ee187d478d253ea54e1163e3241506ee5d8870"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件｜Rubin 上 W4A4 单层耗时下降，整模收益取决于负载",
+      "summary": "SM107 上，SGLang 新增 FlashInfer 路径。逐层对照、冷预填充和高命中率集群回放给出三种不同的结果。",
+      "sha256": "3718a6408650b01086abcda2b05db3449ed6b20b55b8921bede44ec39dded68c"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型架构｜Inkling 2 Small 缩减卷积状态预留",
+      "summary": "合入实现每卷积组预留 9 块。另一个预留 14 块的移植版冷态吞吐提高，CPU 热态没有同样的收益。",
+      "sha256": "518d2f490641410062d823d132f3669585696a9bcba4049cc4758772491109a6"
+    },
+    {
+      "id": "embodied-training",
+      "title": "具身训练｜在线强化学习如何复位，双臂搬运如何估力",
+      "summary": "定向主窗检索返回零条。72 小时回看分别关注训练中的人工干预和实机接触控制。",
+      "sha256": "e8ee9af6bdc9b8481139a9503a428f25bca845ee1cc8a93a9874b8bf1dbd73ec"
+    },
+    {
+      "id": "small-model-status",
+      "title": "小模型｜Decision 8B 用同一套 PyTorch 流程比较两种微调",
+      "summary": "NVIDIA 在合成财经标题的 35 类事件标注任务上，分别验证 LoRA 和全量微调。",
+      "sha256": "f98836fa031a3374634d2b37702f86461cdad5a51caa981cfdc34765f71fae65"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎｜vLLM 分开处理共享映射清理和微批状态",
+      "summary": "启动中止与正常退出有不同的清理职责。HiSparse 则为重叠执行的微批保留各自的换入位置。",
+      "sha256": "af86ecb726400176f0c000ce402d2fbe3b3a9efbb2bb38f2e6a6cd3d60180da4"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-vllm-pr-60843",
+      "event_key": "vllm-pr-60843",
+      "title": "GB10 可选锁页主存注册 KV",
+      "summary": "作者在两台 DGX Spark 上测得交接传输加快 12 至 16 倍，长输出下请求耗时可能增加。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/60843/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-18-sglang-pr-47673",
+      "event_key": "sglang-pr-47673",
+      "title": "Engram 静态表按主机分片",
+      "summary": "四台主机同组后，RDMA 表分配从每台 47.69 降至 11.92 GiB。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/47673/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-18-sglang-pr-51629",
+      "event_key": "sglang-pr-51629",
+      "title": "SM107 新增 FlashInfer W4A4 路径",
+      "summary": "高斯路由下逐层耗时低 17% 至 23.5%。44 卡对照单列，每张预填充卡的未命中词元吞吐提高 4%。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51629/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-18-vllm-pr-69444",
+      "event_key": "vllm-pr-69444",
+      "title": "Inkling 缩减卷积组预留",
+      "summary": "16,384 个在途词元下，合入版每组预留从 4,098 块降到 9 块。冷热对照来自另一个 14 块移植版。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69444/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/thinkingmachines/Inkling-2-Small/raw/885d78bfca61a7e9a498e33cfa7ad35850533b8c/README.md",
+        "https://huggingface.co/thinkingmachines/Inkling-2-Small/raw/885d78bfca61a7e9a498e33cfa7ad35850533b8c/config.json"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-18-embodied-coverage-20261218",
+      "event_key": "embodied-coverage-20261218",
+      "title": "具身检索与 72 小时回看",
+      "summary": "24 小时定向查询返回零条。扩大检索后选读在线强化学习和双臂控制两篇 v1，目录尚未查全。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612162220+TO+202612172220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612142220+TO+202612172220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/abs/2612.26856",
+        "https://arxiv.org/html/2612.26856v1",
+        "https://arxiv.org/abs/2612.27036",
+        "https://arxiv.org/html/2612.27036v1",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-18-nvidia-decision-finetuning-20261217",
+      "event_key": "nvidia-decision-finetuning-20261217",
+      "title": "Decision 8B 增加 PyTorch 微调教程",
+      "summary": "四卡训练一轮，LoRA 和全量微调在合成标题测试集上的准确率均由 54.9% 提高到 91% 以上。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/fine-tune-nvidia-nemotron-3-5-decision-with-pytorch/"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-18-vllm-pr-53073",
+      "event_key": "vllm-pr-53073",
+      "title": "共享映射明确路径清理责任",
+      "summary": "区分成功初始化、启动中止和正常退出，减少共享卸载路径残留。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/53073/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-18-vllm-pr-71629",
+      "event_key": "vllm-pr-71629",
+      "title": "HiSparse 分开保存重叠微批状态",
+      "summary": "分别记录批量和换入位置。两卡假权重的单草稿 MTP 测试仍有 FULL 图异常。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71629/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "22b1e1573e578aea856b9ca0f7b9dda167d775f9c15a34c48aa95fb224af3b8d",
+      "alt": "12 月 18 日六专题，GB10 缓存交接、Rubin 预填充、Inkling 卷积预留、双臂搬运、Decision 微调和微批状态。"
+    },
+    {
+      "path": "assets/inkling.png",
+      "sha256": "47a0160a098ef03a4dfa4511515a2a99986e907953739baab42d24d9cd4b06ee",
+      "alt": "Inkling 2 Small 的 14 块移植版与原版对照。冷态吞吐从 399.8 升至 664.0 token/s，CPU 热态从 1,417.1 降至 1,407.2 token/s。合入版预留 9 块，未使用这组计时。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
