@@ -4080,6 +4080,86 @@
       "revision": 1,
       "fingerprint": "2eec4012cbbd0deee63d5c8d05f44c526ebdc255cd0320c2b97838649cb2d1cc",
       "content_sha256": "aa99e37cbbbc6406e1f090d3bac596debc7f6acf0690c5ce160b7f76894bb8f3"
+    },
+    {
+      "id": "2026-12-17-nvidia-jetson-pgfr-reference-20261216",
+      "event_key": "nvidia-jetson-pgfr-reference-20261216",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "f472070e05cf515117d0e35836492ad568ef4bfdfe691050316fd946f58f802e",
+      "content_sha256": "878f01b06089da3c90c52bda1774b5834bea2dafe29f005f0910728798886b85"
+    },
+    {
+      "id": "2026-12-17-sglang-pr-43533",
+      "event_key": "sglang-pr-43533",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "5cf0ecec3df1ac83db10f743f0390e5565fac9f0b406b6f2c698e64db71da67c",
+      "content_sha256": "8fa92f5ee362a5145ed203f6f278a87e061249390e8e91828b0f301aa7f6d604"
+    },
+    {
+      "id": "2026-12-17-sglang-pr-44899",
+      "event_key": "sglang-pr-44899",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "c8ac03791c8fa2fba6a043144e81716328811080d0be86acc6d6edb7361c7f7b",
+      "content_sha256": "1ef6a3b74892dcae94644ddb9085ef3fdbb3ccb1fb6dbb024c6bdf52ebb04c52"
+    },
+    {
+      "id": "2026-12-17-sglang-pr-56632",
+      "event_key": "sglang-pr-56632",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "f26f95714491e6051a143aa8c2d1a687bd72aaad29c5cdb0d19133f83180ac80",
+      "content_sha256": "4b83ea8821ce172a6633dccc51480330887ff9a007f14173f42fe2cf45ad2a93"
+    },
+    {
+      "id": "2026-12-17-sglang-pr-56653",
+      "event_key": "sglang-pr-56653",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "3b09a2a5ade2c6b741977d46f5bd38692245580d3aef1bd02ee8c47a4c3102d4",
+      "content_sha256": "1b087472b883cb650c88dcd1054e42ec75f18e28cb016ec467a394517b30b243"
+    },
+    {
+      "id": "2026-12-17-sglang-pr-58344",
+      "event_key": "sglang-pr-58344",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "7f17d3520dc40bf7cd78cb07c51faff8817592caa6948ef6392714de6b7e878a",
+      "content_sha256": "2bbea28185928934144b1a81904fc1ebb0e459842250073f5af242ec09d31b23"
+    },
+    {
+      "id": "2026-12-17-vllm-pr-70676",
+      "event_key": "vllm-pr-70676",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "82cdfa2992273422d39f750e59abde0100b6fdb3441a0d7740a0bd0405e390ae",
+      "content_sha256": "7e204d935f975d1ba735524ab63d46f0b39636be14be15935056e93f27df697e"
+    },
+    {
+      "id": "2026-12-17-vllm-pr-71151",
+      "event_key": "vllm-pr-71151",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "faf0a1210879cce5ecf78a39085e3876949fa4a252d8171659616657574fdbdb",
+      "content_sha256": "e281ed6fc5c834adcdff57d6d28d9a0bac057bc9f1e32e09c918f81937b033c6"
+    },
+    {
+      "id": "2026-12-17-vllm-pr-73405",
+      "event_key": "vllm-pr-73405",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "cb814bafe8662fc428105d226e508f42a62372deccd7b69ce167dc4da47b940a",
+      "content_sha256": "3abdd396e5e515cf3ca8d339ba86daaf2c14030cc16ad0076f7d60f6d8105fbb"
+    },
+    {
+      "id": "2026-12-17-vllm-pr-74055",
+      "event_key": "vllm-pr-74055",
+      "date": "2026-12-17",
+      "revision": 1,
+      "fingerprint": "4906ca462a506410171cb9081f6b8b86de8f689f76fed0640ce000cb6d93409b",
+      "content_sha256": "c4de33521f0492032fa5ef55d1b5368cd2349ff25b4aead98d9951366ca08410"
     }
   ]
 }
