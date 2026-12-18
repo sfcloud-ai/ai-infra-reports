@@ -3188,6 +3188,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-18/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-19",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-19",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分官文读取中断，提交、具身目录和跨仓检索未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "GPU 服务｜vLLM 补写请求末尾的检查点，SGLang 给视觉塔留出显存",
+          "summary": "请求结束前补写一次，单卡测试中 CPU 可恢复的前缀多出一个块。另一个四卡实验用较小的 KV 池换取图像处理余量。",
+          "sha256": "2d8467866b1adda2c8e057f531d4bae14aeb06a993a6f855f6305861aec45689",
+          "path": "reports/2026-12-19/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件｜Rubin 核对专家交换，Ascend 测量路由算子延迟",
+          "summary": "Rubin 验证固定专家组内搬移权重后的输出。Ascend 把规划、搬运和推理拆开，单测融合算子的开销。",
+          "sha256": "6a09346dbbebad5da9fcde871bd6d78bcbb820c21ec574f6c0e2c56c8f9d86ad",
+          "path": "reports/2026-12-19/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型架构｜Qwen4 草稿模型要读哪层表示、打开哪些分片",
+          "summary": "DSpark 和 DFlash 可显式指定隐藏状态。MTP 加载器则先检查索引，跳过只含目标模型权重的文件。",
+          "sha256": "2ddf7ffb3d5357fedc4acfdbad822e2d302927117dd88d3aa454f7a01c92270f",
+          "path": "reports/2026-12-19/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "具身训练｜DexLoop 在实机上练习，ForceLab 在仿真中比较力觉输入",
+          "summary": "72 小时回看两项研究。前者测单任务后训练的自主成功率，后者比较不同长度的力觉历史。",
+          "sha256": "8f5cadb684a96fb3908899416fe387034f3e3a96d7da23c4bea98f74d3f17d58",
+          "path": "reports/2026-12-19/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "小模型｜Qwen3-0.6B 验证双卡快照加载的一致性",
+          "summary": "SGLang 让各进程先确认同一份快照，再开始传输。双 H200 上，两条共享加载路径都复现了直接读取的 48 个词元。",
+          "sha256": "f8bb2a6ec212b2008da61ccdc14c0d8b47ac0a8a0ef4937c46fe26de9b779cbe",
+          "path": "reports/2026-12-19/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎｜Dynamo 拆出响应处理，HiCache 记录实际复用量",
+          "summary": "响应处理可能限制高并发交付速度。存储命中也不等于设备实际接纳的前缀长度。",
+          "sha256": "2fd89a5c86f8702fbd8c1f611940652c41f35cdb49e4ec562ec902192e5989f6",
+          "path": "reports/2026-12-19/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-19/"
     }
   ],
   "entries": [
@@ -10746,6 +10799,165 @@
       "article_id": "inference-engines",
       "fingerprint": "7b6af2357a2595fcedf05fc58732ddcaee013eea42bc50b7a35c901e0ccc9538",
       "date": "2026-12-18",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-vllm-pr-70835",
+      "event_key": "vllm-pr-70835",
+      "title": "请求结束前补写 CPU 检查点",
+      "summary": "单张 B200 重置 GPU 缓存后，同步和异步调度的 CPU 命中均由 576 增至 1,152 个词元。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70835/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "5c70c144512906d2ff022c30db9236d9a4a1caa2843bea6fa81b9f3301ab8d82",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-sglang-pr-58561",
+      "event_key": "sglang-pr-58561",
+      "title": "SGLang 补计视觉塔显存",
+      "summary": "DeepSeek-V4.1 自动预算每卡留出 8 GiB。四张 B300 上用手调比例模拟新值，最低空闲显存增加。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/58561/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/1589ebaad349c28fa53ee02584ff0b48c1728522/README.md"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "f27aae2529bb4a01da35bb00a1b8de7d49244011a8617bf0ea33d2b5a88cda30",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-vllm-pr-71844",
+      "event_key": "vllm-pr-71844",
+      "title": "Rubin 固定专家组支持再平衡",
+      "summary": "两路专家并行下，NVFP4 和 MXFP4 交换前后输出一致，弹性专家并行仍受限。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71844/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "6c95fb04c84f930a2478db48198fffad0bab877830e0ef0943b54c33b31347dc",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-vllm-ascend-async-eplb-20261218",
+      "event_key": "vllm-ascend-async-eplb-20261218",
+      "title": "Ascend 拆分异步专家调度和搬运",
+      "summary": "Atlas A3 上，门控与专家映射融合使算子延迟降低 37.0% 至 80.7%。",
+      "source_urls": [
+        "https://vllm.ai/blog/2026-12-18-vllm-ascend-eplb",
+        "https://vllm.ai/blog/rss.xml"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "3bdabea37187f3171a1c83ed6678c2962a1e22b53f601c6eab03f1768d55d644",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-vllm-pr-72364",
+      "event_key": "vllm-pr-72364",
+      "title": "Qwen4Exp 草稿显式选择隐藏状态",
+      "summary": "DSpark 和 DFlash 可按训练配方选取 HC 流平均或混合注意力输入，验证限 ARM64 CPU。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72364/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/raw/96ea0a8503cae69ab63ba4710bce595e50d2998e/README.md",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "080a74d6bea85531b4bfeab5a3bd0ee0907eadd66a3b831b67940da69f299bc1",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-vllm-pr-74647",
+      "event_key": "vllm-pr-74647",
+      "title": "MTP 加载跳过无关分片",
+      "summary": "作者在 v0.34.0 上用等价补丁，TP8 开启专家过滤时，草稿加载从约 188 秒降到 50.2 秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74647/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "cf0008d5a7ac9bfe51cb918c0a8d8158f2d3d36155fa8b627fd098e42c1fa030",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-embodied-coverage-20261219",
+      "event_key": "embodied-coverage-20261219",
+      "title": "具身检索与 72 小时回看",
+      "summary": "定向主窗查询返回零条。回看 DexLoop 实机后训练和 ForceLab 仿真测试，目录尚未查全。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.28978",
+        "https://arxiv.org/abs/2612.29272",
+        "https://arxiv.org/html/2612.28978v1",
+        "https://arxiv.org/html/2612.29272v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612152220+TO+202612182220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612172220+TO+202612182220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "bd686f27e8c18b01489f4d65923f7dca5070cc83760c6034ca173070cfe051a8",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-sglang-pr-57978",
+      "event_key": "sglang-pr-57978",
+      "title": "Qwen3-0.6B 核对多卡快照加载",
+      "summary": "双 H200、TP2，三条提示合计 48 个贪心词元，两种共享加载路径均与直接读取一致。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57978/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "8b7ed1925de31754f01dd4dee19f079ea9f20327e913b24cdcbf0ec20d317a3b",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-nvidia-dynamo-180-sidecar",
+      "event_key": "nvidia-dynamo-180-sidecar",
+      "title": "Dynamo 可用独立容器处理响应",
+      "summary": "GB200 NVL72 上的 AgentX 高并发对照中，作者报告相对进程内后端多交付 20% 的词元。",
+      "source_urls": [
+        "https://developer.nvidia.com/blog/run-any-inference-engine-in-its-own-container-with-a-more-modular-dynamo/"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "b2bf00614bd068990df8206da9d4b3b5a10312bc83a8a318f1e69b27b6febbf6",
+      "date": "2026-12-19",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-19-sglang-pr-54682",
+      "event_key": "sglang-pr-54682",
+      "title": "HiCache 区分存储命中与实际接纳",
+      "summary": "CPU 跟踪示例中，存储命中 8 个词元，设备接纳 6 个，其中 4 个来自存储。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54682/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "6de368ef9947efc149012891f0cf579d875f33f7c7f022c27454e952ed8f46d2",
+      "date": "2026-12-19",
       "revision": 1
     }
   ]
