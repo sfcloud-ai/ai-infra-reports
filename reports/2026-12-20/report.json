@@ -1,0 +1,180 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-20",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-20",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。多家官网读取中断，提交、具身目录和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "混合缓存逐出时，哪一段前缀还能用？",
+      "summary": "vLLM 调整同批释放的 KV 块顺序，并拒绝 NIXL 双向传输与主机缓冲区同时启用。",
+      "sha256": "4635fe3a0414a7f8e1457ddf0a9c199b2c4b748cfc5410d1d72a9ab4ddcfe9b3"
+    },
+    {
+      "id": "hardware-status",
+      "title": "四张 Rubin 上，MegaMoE 的两段吞吐走向不同",
+      "summary": "SGLang 扩展专家精度支持。单项改动下预填充总吞吐下降，解码每卡生成速率略升。",
+      "sha256": "d8f6e3e4b5182f310ffcdeba47ecb317e4bf0ff780cee3bf63c88822d310d615"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "GLM 解码扩至八路并行，SparseMLA 补齐分区标记",
+      "summary": "一项改动面向低并发长生成，另一项修复分区预填充时可能写入无效 KV 的问题。",
+      "sha256": "cbf1d8f51a809429b61f2b830e1d9ac701f0d2674590dcc3c5ae35069f541e89"
+    },
+    {
+      "id": "embodied-training",
+      "title": "示范怎么筛，人类视频怎么用",
+      "summary": "主窗定向检索返回零篇。72 小时回看 FOCUS 和 EgoCraft，分别看示范筛选与第一视角视频训练。",
+      "sha256": "f2f3ab46c18ee3416d31115199d082e867531d86763e51a5d31ea1708af626a9"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Qwen4 在 R9700 上少扫了哪些索引？",
+      "summary": "vLLM 跳过稀疏索引末尾的填充，保留中间空洞掩码。早期版本的单卡首字测试与后续组合分列。",
+      "sha256": "e7e9859fd5f4bf13263293709a9a4c813a58a42e76588c4ee01b1b675091aad5"
+    },
+    {
+      "id": "inference-engines",
+      "title": "跨端传 KV，先核对地址和等待点",
+      "summary": "vLLM 让 Mooncake 按分配信息注册缓存，SGLang 在预填充端异步准备草稿输入。",
+      "sha256": "3c21921a9b0082235a11aef4b18be187b3b8dee7b6da46292bfcc237f22f0baf"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-vllm-pr-63851",
+      "event_key": "vllm-pr-63851",
+      "title": "vLLM 按词元位置排列同批释放的缓存块",
+      "summary": "两组 CPU 回归的共同命中从零分别增至 64 和 96 个词元，未测线上收益。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/63851/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-20-vllm-pr-75323",
+      "event_key": "vllm-pr-75323",
+      "title": "NIXL 拒绝双向传输与 CPU 缓冲同时启用",
+      "summary": "解码端通知前缺少主机回写，调度器在初始化阶段拦截该组合。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75323/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-20-sglang-pr-57345",
+      "event_key": "sglang-pr-57345",
+      "title": "Rubin 上的 MegaMoE 按专家精度选择内核",
+      "summary": "四卡单项对照中预填充总吞吐降 5.6%，解码每 rank 增 0.6%。另三项叠加后的结果单列。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57345/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/1589ebaad349c28fa53ee02584ff0b48c1728522/README.md"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-20-vllm-pr-69443",
+      "event_key": "vllm-pr-69443",
+      "title": "GLM-5.3-Flash 专用解码扩到 Blackwell TP8",
+      "summary": "并发 1、输入 2 输出 1,024 的作者测试中，平均每输出词元耗时从 1.58 降至 1.19 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69443/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/zai-org/GLM-5.3-Flash/raw/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/README.md"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-20-vllm-pr-75409",
+      "event_key": "vllm-pr-75409",
+      "title": "SparseMLA 补传预填充分区标记",
+      "summary": "恢复分区聚合所需信息，按本地请求数分配上下文长度缓冲，避免无效值污染 KV。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75409/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-20-embodied-coverage-20261220",
+      "event_key": "embodied-coverage-20261220",
+      "title": "具身训练定向查询与两篇回看",
+      "summary": "主窗定向查询返回零篇，72 小时查询返回 23 篇。LeRobot 分页存在漏项风险。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612182220+TO+202612192220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612162220+TO+202612192220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.29411",
+        "https://arxiv.org/html/2612.29411v1",
+        "https://arxiv.org/abs/2612.29351",
+        "https://arxiv.org/html/2612.29351v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-20-vllm-pr-73048",
+      "event_key": "vllm-pr-73048",
+      "title": "AMD 上的 Qwen4 跳过索引尾部填充",
+      "summary": "单 R9700 早期版本首字中位数从 572 降至 446 ms，叠加 #72068 才到 322 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/73048/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/raw/96ea0a8503cae69ab63ba4710bce595e50d2998e/README.md"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-20-vllm-pr-75166",
+      "event_key": "vllm-pr-75166",
+      "title": "Mooncake 改从核心分配信息读取注册范围",
+      "summary": "单节点双 B300 的 Qwen3-0.6B 对照中，35 条贪心提示输出逐词元一致。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75166/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-20-sglang-pr-54891",
+      "event_key": "sglang-pr-54891",
+      "title": "SGLang 预填充端异步准备草稿输入",
+      "summary": "8 张 H200、并发 8 的作者对照中，首字中位数从 733.0 降至 701.6 ms。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/54891/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://huggingface.co/zai-org/GLM-5.3-Flash/raw/46a050bec13002ad29ee795c16e61cf4fa3c4a9c/README.md"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "e82cd05d9ddabc2f1cab0350ceace5802943b2a35f63f10990a7c0f4bbb8479b",
+      "alt": "12 月 20 日部分晨报。混合缓存逐出、Rubin 四卡对照、GLM 八路解码、具身论文回看、Qwen4 稀疏索引和 SGLang 草稿输入。"
+    },
+    {
+      "path": "assets/prefix.png",
+      "sha256": "72d355566aa0c5558e0cef95666af228b760015b72720e6162cc7de463079f18",
+      "alt": "vLLM #63851 的 CPU 回归。混合注意力逐出半数块后共同命中从 0 到 64 个词元，异长块分段预填充从 0 到 96 个词元。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
