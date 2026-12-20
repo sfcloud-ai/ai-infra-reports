@@ -3294,6 +3294,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-20/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-21",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-21",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。多家官网读取中断，提交、具身目录和跨仓检索未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "混合模型遭遇抢占，恢复要从哪一步开始？",
+          "summary": "vLLM 在对齐位置同时保存注意力 KV 和递归状态，另两项改动处理 CPU 编号复用与共享前缀回收。",
+          "sha256": "457290064a83da8f14ec061521203f32b2004dc369ed8c80a0f283ce12dc549f",
+          "path": "reports/2026-12-21/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "GB10 上两条低精度路径分别快在哪里？",
+          "summary": "gpt-oss 的专家层与 Muse 的线性层分别改用 Humming。预填充看毫秒，解码看每秒生成词元。",
+          "sha256": "ef3cc19388c80da2303ef8b62b8acd745b16f513756187f8dd4d53e2135508ff",
+          "path": "reports/2026-12-21/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "索引缓存看精度，混合批次看填充后的形状",
+          "summary": "vLLM 分开配置主模型和预测头的索引键，SGLang 对 ROCm 短卷积按索引上限切分。",
+          "sha256": "f12fe47da87da0c5aa49718aec525c863704dfb171079ea2b4cc8e99994a141e",
+          "path": "reports/2026-12-21/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "双臂控制看频率，灵巧手看每项任务的成功次数",
+          "summary": "24 小时与 72 小时定向查询均返回零篇。168 小时回看 SwiftWAM 和 WISP 的实验室验证。",
+          "sha256": "741dc9369d9a17420c3cf1c138a8ec9e52be33ce4977a7975452923396a575ab",
+          "path": "reports/2026-12-21/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "24 GB 的 RTX 4090 能装下权重，为什么仍会启动失败？",
+          "summary": "Muse Glimmer 1.5 30B 的新配方限制视频采样帧数，并用尺寸提示控制启动时的显存估算，给 KV 缓存留出空间。",
+          "sha256": "7e2073806c0426540dcc9260650b19668aeeab39d5c7674f8238e76d5aca22c8",
+          "path": "reports/2026-12-21/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "图捕获结束后，SGLang 怎样确定 KV 池大小？",
+          "summary": "解码上下文并行要区分物理行与逻辑编号，数据并行注意力要让各进程按最紧的内存约束做决定。",
+          "sha256": "ad7c53f9c0cc945966dbbcbdba20bfdca64eb9de8936107441980a0da7d13e70",
+          "path": "reports/2026-12-21/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-21/"
     }
   ],
   "entries": [
@@ -11158,6 +11211,178 @@
       "article_id": "inference-engines",
       "fingerprint": "65562e6a261b494a472e2791575ca990574de69dacc02ced7104e2e4cbc4a911",
       "date": "2026-12-20",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-75456",
+      "event_key": "vllm-pr-75456",
+      "title": "混合 Mamba 在抢占时保存两类状态",
+      "summary": "仅保存到最后对齐解码边界。单 H200 强制抢占测试三档贪心比对均为 32/32。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75456/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "545b5356fd99de0c21ea355208cd08aa4ea60d8e1ae2124340d9aada05b709d2",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-75519",
+      "event_key": "vllm-pr-75519",
+      "title": "CPU 块编号复用前处理在途传输",
+      "summary": "重置缓存后先处理旧传输的依赖，再让本步写入使用相同编号。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75519/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "e76df2d2de77f0278f30f5b083c5a02ef5f5cf62709403c8be81771790a3120f",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-75430",
+      "event_key": "vllm-pr-75430",
+      "title": "共享前缀在写入期间获得回收保护",
+      "summary": "单卡指定重放顺序下，命中从 0 增至 4,096 个词元，另一顺序保持 4,096。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75430/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "6874a49f9c1f4e5358fd83ae331a7886056177bf2244d3b3ae218262ae0d0e6b",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-71093",
+      "event_key": "vllm-pr-71093",
+      "title": "gpt-oss 的 MXFP4 专家在 SM12x 优先用 Humming",
+      "summary": "GB10 上 2,048 词元预填充耗时约降 12%，批量 8 的解码吞吐约增 3% 至 4%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71093/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "c26ddfd9554ea0cc6ccd2a6ba5bd4631800f2f49b12b5127e4828a399aec6cdf",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-70823",
+      "event_key": "vllm-pr-70823",
+      "title": "SM121 的 NVFP4 线性层独立选择后端",
+      "summary": "GB10 上 Muse 的 W4A16 测试中，512 词元预填充耗时约降 39%，解码吞吐约增 1% 至 3%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/70823/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "d6f3a9a4dda0f82c22dd077449ddf8eb9fb0832e9435b7a2aee1ff4b32f21af4",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-74061",
+      "event_key": "vllm-pr-74061",
+      "title": "SDSA 索引键自动跟随各自 KV 类型",
+      "summary": "主模型与 MTP 头可分设索引精度。FP8 KV 需显式选 NVFP4 或 BF16 索引。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74061/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "e51548b6d14cc7d0a02708dfae4567e57deaa9bff60188042990c9c6a3d5810b",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-sglang-pr-46421",
+      "event_key": "sglang-pr-46421",
+      "title": "ROCm 混合批次短卷积按索引上限切分",
+      "summary": "长短请求填充后先切行，单行超限再切列。作者验证了指定形状的输出等价。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/46421/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "1e0e08b960dd4263614f9bcba0ebbb69fb0449c61bb5cf198f42e0d86a439b07",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-embodied-coverage-20261221",
+      "event_key": "embodied-coverage-20261221",
+      "title": "具身训练定向检索与 168 小时回看",
+      "summary": "24 小时与 72 小时定向查询各返回零篇，LeRobot 首页存在乱序。两篇实机论文按首次提交时间回看。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.29333",
+        "https://arxiv.org/abs/2612.29342",
+        "https://arxiv.org/html/2612.29333v1",
+        "https://arxiv.org/html/2612.29342v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612172220+TO+202612202220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612192220+TO+202612202220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "208bf45770b3fc479ed40dbe57273985fa1bd182bba2f0fcb34e2ae85303ef1a",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-vllm-pr-75957",
+      "event_key": "vllm-pr-75957",
+      "title": "Muse Glimmer 1.5 30B 补充 RTX 4090 配方",
+      "summary": "单卡 Marlin W4A16 路径需给 KV 留空间。每段视频最多采样 32 帧，640 × 360 仅为启动估算提示。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75957/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "89f434529cf6d1fd28a1ac9f87e180e61387aa0b8440e8fdb23d6f08cb484662",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-sglang-pr-55306",
+      "event_key": "sglang-pr-55306",
+      "title": "DCP 定容分开计算池行数与编号范围",
+      "summary": "图捕获后按并行度调整逻辑编号空间，避免按物理行数误裁剪。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55306/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "e87cf0160f302400cc09fa361a8fbc9fa6d2b7fbefd060154c326f01d74f1873",
+      "date": "2026-12-21",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-21-sglang-pr-55307",
+      "event_key": "sglang-pr-55307",
+      "title": "DP 注意力按最紧内存约束定容",
+      "summary": "各进程统一回放判断，瞬态占用取最大，空闲量取最小。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55307/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "165766215627ffa8262e8041671f751ea59e684e3eee776ebc17f51e1a5d7d0e",
+      "date": "2026-12-21",
       "revision": 1
     }
   ]
