@@ -1,0 +1,171 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-22",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-22",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分厂商公告读取中断，具身目录、引擎提交和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "固定解码角色后，视觉塔占用的显存可以省下来",
+      "summary": "SGLang 在纯解码节点跳过视觉塔，vLLM 为跨节点 KV 复制预建 NIXL 描述符。",
+      "sha256": "7fd72a9dba34967f365627702458a3e012ac07f059ed917cd0a8f309f68c76a0"
+    },
+    {
+      "id": "hardware-status",
+      "title": "双 Spark 的 KV 池增大 36%，解码却慢了",
+      "summary": "vLLM 可在 GB10 上压缩 MXFP4 专家缩放因子。作者单次对照中，并发 1、4、8 的生成速率全部下降。",
+      "sha256": "62f07237e3bbb54a094cf7f09e41c094f82ede6afd5c46ce668f9d1d2b55c4ee"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "HiSparse 把 QSA 的热数据交给统一块表",
+      "summary": "vLLM 在 Qwen4Exp 解码时按压缩组映射虚拟块，减少各内核对物理行布局的特殊处理。",
+      "sha256": "ca49b42e2cdd073f1578df1a58ee27fb7226164560251d2f7131dfa4b24e50b0"
+    },
+    {
+      "id": "embodied-training",
+      "title": "LeRobot 读取 Lance 数据，三处改动分别解决什么问题？",
+      "summary": "视频位置按需查表、远端元数据按版本缓存，RGB 解码自动选择时可回退到 PyAV。三项改动都在数据读取环节。",
+      "sha256": "e39af4054e2ec91c1a78a580bd833421bf11876f66493dc0488a0f9c84fa02b9"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Qwen4 每次激活 3B，部署时该按多少权重留空间？",
+      "summary": "两张模型卡都把主体参数、每次激活量、嵌入和预测头分列。单卡容量要按实际驻留量核算。",
+      "sha256": "50d461a64b3fee9cebb17b6ce460ac7c1b808d989be73960d22f358e157fa176"
+    },
+    {
+      "id": "inference-engines",
+      "title": "滑窗之外的缓存，为什么要在预填充结束时就回收？",
+      "summary": "SGLang 在关闭前缀共享的路径提前释放窗口外的缓存行，减少长提示占用滑窗池的时间。",
+      "sha256": "11d18ac3153e4b6cbd30e0e48770c11a6c5bb6fe64b19b6f22cd810765985a31"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-22-sglang-pr-59333",
+      "event_key": "sglang-pr-59333",
+      "title": "SGLang 纯解码节点跳过视觉塔",
+      "summary": "B300 上已适配的 Qwen3-VL-8B 解码端（TP1、未开 CUDA IPC）多容纳 9,024 个 KV 词元。启用角色切换后仍为基线。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/59333/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-22-vllm-pr-72819",
+      "event_key": "vllm-pr-72819",
+      "title": "vLLM 跨节点 KV 拷贝复用 NIXL 描述符",
+      "summary": "按区域预建描述符并分组搬运。中止后仍须确认传输排空，才能复用缓冲区。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/72819/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-22-vllm-pr-65240",
+      "event_key": "vllm-pr-65240",
+      "title": "双 GB10 上可选压缩 MXFP4 专家缩放因子",
+      "summary": "双 Spark 的 KV 容量增约 36%，三档单次解码吞吐均下降。MXFP4 专家缩放因子默认不压缩。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/65240/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-22-vllm-pr-74770",
+      "event_key": "vllm-pr-74770",
+      "title": "HiSparse 为 QSA 解码提供虚拟块映射",
+      "summary": "按压缩组管理热数据，用逐行块表恢复分页输入，未据此推断所有后端等速。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74770/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-22-lerobot-pr-5356",
+      "event_key": "lerobot-pr-5356",
+      "title": "Lance 按需查找视频位置",
+      "summary": "八路相机数据集对象的序列化体积从 32.76 降至 3.38 MiB，每批八个样本额外查表约 1.09 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5356/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-22-lerobot-pr-5441",
+      "event_key": "lerobot-pr-5441",
+      "title": "远端 Lance 元数据缓存加入表版本",
+      "summary": "同一路径更新后，读取器可区分版本，降低复用旧统计量的风险。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5441/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-22-lerobot-pr-5440",
+      "event_key": "lerobot-pr-5440",
+      "title": "Lance RGB 解码支持 PyAV 回退",
+      "summary": "TorchCodec 无法加载时，仅 video_backend=None 可自动改用 PyAV，显式指定 TorchCodec 仍报错。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5440/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-22-small-model-coverage-20261222",
+      "event_key": "small-model-coverage-20261222",
+      "title": "三家模型目录与 Qwen4 容量口径",
+      "summary": "每家目录核查一页。Qwen4 每次激活 3B，部署还须核算其余驻留权重、嵌入和预测头。",
+      "source_urls": [
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md",
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/raw/96ea0a8503cae69ab63ba4710bce595e50d2998e/README.md",
+        "https://huggingface.co/api/models?author=Qwen&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified",
+        "https://huggingface.co/api/models?author=zai-org&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified",
+        "https://huggingface.co/api/models?author=deepseek-ai&direction=-1&expand=createdAt&expand=lastModified&expand=sha&limit=50&sort=lastModified"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-22-sglang-pr-52714",
+      "event_key": "sglang-pr-52714",
+      "title": "SGLang 在预填充结束时回收滑窗外缓存",
+      "summary": "限关闭前缀共享且支持滑窗的路径，提前释放长提示占用的窗口外位置。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/52714/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "06d1dc634ec6e680e65914d59b387f061c7824ea081513ce04f8c7da11cf7820",
+      "alt": "12 月 22 日部分晨报。纯解码显存、双 Spark 容量与速度、QSA 虚拟块、Lance、Qwen4 和滑窗缓存。"
+    },
+    {
+      "path": "assets/spark.png",
+      "sha256": "a6e4975071c4f76eb1151f0e87150afb04928de4ed10713b45bc4dec9a4a5c62",
+      "alt": "两台 DGX Spark、GLM-5.3-Flash、TP2，开启 MXFP4 专家缩放因子压缩后 KV 容量由 514,048 增至 698,368 词元，并发 8 单次解码吞吐从 61.40 降至 58.44 tok/s。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
