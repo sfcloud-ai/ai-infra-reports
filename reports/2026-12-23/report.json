@@ -1,0 +1,178 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-23",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-23",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。多家官网和备用入口中断，具身目录、引擎提交和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "抢占写回移到后台，为什么还有请求停四秒？",
+      "summary": "vLLM 让部分 KV 写回与计算重叠。24 路流式测试中，全体请求的长尾间隔缩短，被抢占者的最长停顿仍在。",
+      "sha256": "e27d73dfe6eebc4d70a484fdde7fafd0b60ef9d62a763faf4d8c39f1ed0af1fc"
+    },
+    {
+      "id": "hardware-status",
+      "title": "GB10 上的 Qwen3.8 解码，128 行与 129 行走不同内核",
+      "summary": "SGLang 放宽了 KDA 对每个并行分片的头数限制。CPU 模拟确认了分派选择，TP4 真机速度仍待验证。",
+      "sha256": "508cf36ac5876799ba3519d5748dc648634c4d5d26006ca96f78ce2292c3a9f3"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "Nemotron Shortcut 的索引键减半，完整 KV 能省多少？",
+      "summary": "vLLM 为 SDSA 增加 FP8 索引。每个 128 元素键少用 128 字节，整机还要计算其余缓存和权重。",
+      "sha256": "bf9cdf6baa97610a7f81a9565c2628e81b7df5b0e368b58351e7499dcdcb6bb3"
+    },
+    {
+      "id": "embodied-training",
+      "title": "评测清单有录像，为什么磁盘上找不到？",
+      "summary": "LeRobot 修复分数帧率写入，并为 Praxis 增加编译兼容路径。两篇近三日论文另列实机与仿真结果。",
+      "sha256": "4798c03578a1643f013a33fbbd30e4e3b2706aeaded7a829fa21d44cada5113f"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Qwen4 单卡验证提速，换一批请求还能复现吗？",
+      "summary": "表列平均接受长度为 2.40 时，RTX PRO 5000 上两档并发的输出吞吐都提高。部署仍要单算常驻权重。",
+      "sha256": "5f7392dc819cb637835ed9d6cfbfdc91ae654482a4c764292f3286f0f1d7a19b"
+    },
+    {
+      "id": "inference-engines",
+      "title": "SGLang 发布 v1.0.1，vLLM 重估草稿验证成本",
+      "summary": "SGLang 在 GB300 上分别给出预填充和 KV 容量选项。vLLM 按请求上下文估算多验证一枚草稿的代价。",
+      "sha256": "4545d9d681569044488370fe6137967c96511249c8259fd57e49ffd83afd9a59"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-23-vllm-pr-76091",
+      "event_key": "vllm-pr-76091",
+      "title": "抢占后延迟等待 KV 写回",
+      "summary": "A800 24 路突发测试的流式间隔 p99.9 缩短，被抢占请求最长恢复仍约四秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76091/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-23-vllm-pr-75724",
+      "event_key": "vllm-pr-75724",
+      "title": "准入与异步加载统一预留块数",
+      "summary": "完整序列与第一步解码按同一长度上限核算，避免加载时预留口径不同。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75724/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-23-sglang-pr-60529",
+      "event_key": "sglang-pr-60529",
+      "title": "主机缓存按缺口回收",
+      "summary": "HostPoolGroup 先扣已有空位，空位充足仍分配失败时可按完整需求回收。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60529/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-23-sglang-pr-56782",
+      "event_key": "sglang-pr-56782",
+      "title": "GB10 按分片头数选择 KDA",
+      "summary": "CPU 模拟中 TP4 的 128 行走 KDA，129 和 160 行回退。TP4 真机对照待测。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/56782/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-23-vllm-pr-74891",
+      "event_key": "vllm-pr-74891",
+      "title": "Nemotron Shortcut 增加 FP8 索引键",
+      "summary": "128 元素索引键由 256 降为 128 字节。先前长提示比较早于变基。",
+      "source_urls": [
+        "https://api.github.com/repositories/599547518/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-23-lerobot-pr-5786",
+      "event_key": "lerobot-pr-5786",
+      "title": "RoboWild 录像保留分数帧率",
+      "summary": "写入前将浮点控制频率转成有理数，避免清单已有记录却缺少视频文件。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5786/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-23-lerobot-pr-5793",
+      "event_key": "lerobot-pr-5793",
+      "title": "Praxis 兼容旧版编译选项",
+      "summary": "不支持指定 Inductor 选项时回退到不带该选项的动态编译。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5793/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-23-sglang-pr-57301",
+      "event_key": "sglang-pr-57301",
+      "title": "SM120 调整 GDN 分块与状态提交",
+      "summary": "RTX PRO 5000 单卡运行 Qwen4 FP8，NEXTN 平均接受长度 2.40，并发 16 输出吞吐提高 3.49%。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57301/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-23-sglang-release-1-0-1",
+      "event_key": "sglang-release-1-0-1",
+      "title": "SGLang v1.0.1 正式发布",
+      "summary": "GB300 上的 Kimi-K3.1 分别提供预填充和 KV 容量选项，收益来自不同设置。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/releases?per_page=20"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-23-vllm-pr-74608",
+      "event_key": "vllm-pr-74608",
+      "title": "自适应验证单算 KV 读取成本",
+      "summary": "分开估计词元计算与上下文读取，减少对额外草稿成本的高估。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/74608/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "908e17733d2cc9a0cf672073b8f365d5fa87e89b3be7bd5e9647df6547b07498",
+      "alt": "12 月 23 日部分晨报。抢占写回、GB10、FP8 索引、评测录像、Qwen4 验证与 SGLang v1.0.1。"
+    },
+    {
+      "path": "assets/latency.png",
+      "sha256": "faefe46cf94145fe081e41cf61f6144dc88c75879ceb844894554609aae67953",
+      "alt": "作者在 A800 上做 24 路在线突发对照，每组交错三次取中位数，预填充后流式 ITL p99.9 从 36.36 降到 29.15 毫秒，被抢占请求最长恢复停顿仍约 4 秒。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
