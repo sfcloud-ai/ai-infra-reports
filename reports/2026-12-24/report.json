@@ -1,0 +1,169 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-24",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-24",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分厂商公告与备用入口未读通，具身目录、引擎提交和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "GPU 没有空块时，CPU 缓存命中也可以先不锁",
+      "summary": "vLLM 减少等待队列里的反复锁定，SGLang 推迟复用仍在复制的状态槽。两者都要先判断数据能否安全使用。",
+      "sha256": "9d1fb1ef9fe9b5106cb0f476e6ed42d4f3e60fba6957c1e43bd2d888282e40d8"
+    },
+    {
+      "id": "hardware-status",
+      "title": "四张 GB300 上，Mistral 5 的一次专家归约省了多少时间？",
+      "summary": "vLLM 合并了跨卡归约和归一化。作者测得这段调用加速 3.1 至 4.5 倍，服务延迟还取决于批量和层数。",
+      "sha256": "58d785974d08a45d7fa946afb264736115a2aaed64c4919b45d743b9c38e4498"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "GLM-5.4 的 78 层权重，如何执行 106 次？",
+      "summary": "智谱在 GLM-5 仓库合入 GLM-5.4，BF16 与 MXFP8 两份配置都复用中间 28 层。部署要分开计算驻留与执行成本。",
+      "sha256": "4ad00df24f1b11ec633a6b2fd9e98db9ce6755a5c6868e8469fc0a883e0ab5b9"
+    },
+    {
+      "id": "embodied-training",
+      "title": "双臂机器人怎样看清操作，又怎样利用触觉？",
+      "summary": "72 小时回看两篇论文。PER 调度另一只手腕上的相机，TouchICL 按操作阶段组织触觉上下文。",
+      "sha256": "8fae244b248e858c242c316dd4526066b0d1f988da6ee93746f46b0f17ecde59"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Muse Glimmer 30B 单卡跑出两个速度，怎么读？",
+      "summary": "GB300 上单用户解码为 804.3 词元/秒。128 并发的 9,919 词元/秒是全批吞吐，两者计时范围不同。",
+      "sha256": "c25634ba9a27ab8191faf62450fafdd6e36f001e3ea2b64fb0314ac13d1e2df5"
+    },
+    {
+      "id": "inference-engines",
+      "title": "GLM-5.4 怎么起服务？两份新配方给出不同起点",
+      "summary": "vLLM 指向专用镜像，SGLang 按硬件和负载提供选择器。两项合入都要和正式发版分开看。",
+      "sha256": "b0d579b588c58baab990e8871217585138c76e9f6af8f73843d8d3e4051cbf95"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-24-vllm-pr-75909",
+      "event_key": "vllm-pr-75909",
+      "title": "GPU 空块不足时暂缓固定 CPU 命中",
+      "summary": "命中全可读且确定装不下时跳过本轮提交，未就绪的数据仍要推进加载。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75909/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-24-sglang-pr-51060",
+      "event_key": "sglang-pr-51060",
+      "title": "Mamba 检查点复制时保留源槽",
+      "summary": "仅主机检查点路径可暂留结束请求的跟踪槽，避免复制尚未完成就分配给其他请求。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/51060/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-24-vllm-pr-76066",
+      "event_key": "vllm-pr-76066",
+      "title": "GB300 融合专家归约与 RMSNorm",
+      "summary": "四张 GB300、TP4、CUDA Graph 下，作者测得融合段单次调用加速 3.1 至 4.5 倍。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76066/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-24-zai-glm-5-pr-193",
+      "event_key": "zai-glm-5-pr-193",
+      "title": "智谱合入 GLM-5.4，循环复用 28 层",
+      "summary": "两份配置的 78 层文本主干执行 106 层次。权重仓提交和公告时间须分别判断。",
+      "source_urls": [
+        "https://api.github.com/repos/zai-org/GLM-5/commits?per_page=30&since=2026-12-22T22%3A20%3A00Z&until=2026-12-23T22%3A20%3A00Z",
+        "https://huggingface.co/zai-org/GLM-5.4-BF16/raw/a546af7b525aac32187222e5fcff6a67ed960a08/config.json",
+        "https://huggingface.co/zai-org/GLM-5.4/raw/e123c583d8cea643b7fec941d9b4b925a4ca4c2b/config.json",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4-BF16/commits/a546af7b525aac32187222e5fcff6a67ed960a08",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4/commits/e123c583d8cea643b7fec941d9b4b925a4ca4c2b",
+        "https://vllm.ai/blog/2026-12-23-glm54-day0"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-24-embodied-coverage-20261224",
+      "event_key": "embodied-coverage-20261224",
+      "title": "具身检索与两篇 72 小时回看",
+      "summary": "定向检索主窗零返回，72 小时三页共 62 条。PER 和 TouchICL 均分列仿真与实机任务。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612222220+TO+202612232220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612232220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/abs/2612.37531",
+        "https://arxiv.org/html/2612.37531v1",
+        "https://arxiv.org/abs/2612.37035",
+        "https://arxiv.org/html/2612.37035v1",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612232220%5D&sortBy=submittedDate&sortOrder=descending&start=30",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612232220%5D&sortBy=submittedDate&sortOrder=descending&start=60"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-24-vllm-pr-76086",
+      "event_key": "vllm-pr-76086",
+      "title": "Muse Glimmer 30B 调整图回放与融合算子",
+      "summary": "作者早期提交在单 GB300 上测得 128 并发总吞吐从 8,500 增至 9,919 词元/秒，含预填充和排空。",
+      "source_urls": [
+        "https://api.github.com/repositories/599547518/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76086/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-24-vllm-pr-77221",
+      "event_key": "vllm-pr-77221",
+      "title": "vLLM 增加 GLM-5.4 MXFP8 配方",
+      "summary": "NVIDIA 与 ROCm 分别指向专用 glm54 镜像，常规版本支持需另核。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77221/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-24-sglang-pr-60943",
+      "event_key": "sglang-pr-60943",
+      "title": "SGLang 按场景列出 GLM-5.4 配方",
+      "summary": "作者列 11 种硬件选择、81 份配方，未证明全部实测。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60943/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "4fda25e5067a3fca03650e992e2d037d45563e6b50180094a19eb944a2281ef8",
+      "alt": "12 月 24 日部分晨报。CPU 命中、GB300、GLM-5.4 循环层、双臂观察、Glimmer 和服务配方。"
+    },
+    {
+      "path": "assets/loop.png",
+      "sha256": "0605a696fb6fd64aeba42f0a098d07a7ad3cea272969c5f256377c2936f56666",
+      "alt": "GLM-5.4 文本主干有 78 个独立层，前 26 层一次，中间 28 层两次，末 24 层一次，共执行 106 层次。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
