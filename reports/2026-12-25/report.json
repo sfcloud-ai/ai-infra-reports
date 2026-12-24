@@ -1,0 +1,166 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-25",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-25",
+  "subtitle": "部分晨报｜覆盖缺口：架构、引擎。模型公告与权重渠道未查全，vLLM、SGLang 的开放 PR 仅查首批。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配：前缀太长时，何必先查磁盘？",
+      "summary": "vLLM 先数不同的缓存块。整批超过 CPU 槽位总数时，直接退回缩短前缀的逻辑，避免做注定无法完成的晋升。",
+      "sha256": "c07c932a724979131b7d2fd731c188b77950bf5b3a715aeee6b309e6c73ed113"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台：GLM-5.4 在八张 H200 上该用哪份权重？",
+      "summary": "Hopper 配方把分块 FP8 设为默认。服务测试同时更换了线性层与专家路径，结果只适用于这组软硬件。",
+      "sha256": "e66d7396bd9709c8225fbf3f32abceba319a2578da09140dc928b91ec7936773"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构：GLM-5.4 下载表分列两套权重，能否共用显存？",
+      "summary": "智谱更正了原仓精度，并单列 FP8 下载入口。两套权重的分块不同，部署还要分别管理循环层的历史、窗口与索引。",
+      "sha256": "78cd7443555a260f9a650b980d63fd1e7667109a713cbfb44786988837732c61"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练：LeRobot 怎样拦住一次误开的训练？",
+      "summary": "指定本地目录却缺少训练配方时，LeRobot 现在会中止。恢复抓取训练前还要核对示教批次、检查点与动作空间。",
+      "sha256": "82ac2597fdfe69a6224be7b11076c73c52add36254ab157d9ca1d2fb49bb178d"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型：Jev-Tiny 完成 140 次判别，哪些结果还要复查？",
+      "summary": "vLLM 已接入完整音频判别。Tiny 的首选有两次与参考实现不同，单卡串行回放更快，线上表现和显存成本仍待验证。",
+      "sha256": "dc09c9513a75d6b27e5af9f7601afc4a2ed8ab2c26da5afbe89c74cf6c8b5454"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动：SGLang 把 FP4-MX 解量化并入 Triton 解码",
+      "summary": "非 MLA 的平坦 FP4-MX block16 池可按需解量化，DCP 解码除外。vLLM 提前排除装不下的缓存晋升，DeepInfer 的主机卸载提案仍开放。",
+      "sha256": "8d630ea307cd07b95cb74d9ff780111a8c3bcd0345d0326fbee97468583cf55d"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-25-vllm-pr-77508",
+      "event_key": "vllm-pr-77508",
+      "title": "模型服务与 GPU 超配：前缀太长时，何必先查磁盘？",
+      "summary": "vLLM 先数不同的缓存块。整批超过 CPU 槽位总数时，直接退回缩短前缀的逻辑，避免做注定无法完成的晋升。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77508",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77508/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/commits?per_page=100",
+        "https://api.github.com/repos/LMCache/LMCache/pulls/7314",
+        "https://api.github.com/repos/LMCache/LMCache/pulls/7314/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-25-vllm-pr-77499",
+      "event_key": "vllm-pr-77499",
+      "title": "硬件与算力平台：GLM-5.4 在八张 H200 上该用哪份权重？",
+      "summary": "Hopper 配方把分块 FP8 设为默认。服务测试同时更换了线性层与专家路径，结果只适用于这组软硬件。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77499",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77499/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/commits?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77221",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77221/files?per_page=100",
+        "https://www.nvidia.com/en-us/data-center/h200/",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4-FP8",
+        "https://huggingface.co/zai-org/GLM-5.4-FP8/raw/main/config.json",
+        "https://huggingface.co/zai-org/GLM-5.4/raw/main/config.json"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-25-zai-glm-5-pr-196",
+      "event_key": "zai-glm-5-pr-196",
+      "title": "模型与架构：GLM-5.4 下载表分列两套权重，能否共用显存？",
+      "summary": "智谱更正了原仓精度，并单列 FP8 下载入口。两套权重的分块不同，部署还要分别管理循环层的历史、窗口与索引。",
+      "source_urls": [
+        "https://api.github.com/repos/zai-org/GLM-5/pulls/196",
+        "https://api.github.com/repos/zai-org/GLM-5/pulls/196/files?per_page=100",
+        "https://api.github.com/repos/zai-org/GLM-5/commits?per_page=30&since=2026-12-23T22%3A20%3A00Z&until=2026-12-24T22%3A20%3A00Z",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4-FP8/commits/8821d1de13c36c09d7eb89c3b5c95dc6d24599cd",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4-FP8",
+        "https://huggingface.co/zai-org/GLM-5.4-FP8/raw/main/config.json",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4",
+        "https://huggingface.co/zai-org/GLM-5.4/raw/main/config.json",
+        "https://huggingface.co/api/models/zai-org/GLM-5.4-BF16",
+        "https://huggingface.co/zai-org/GLM-5.4-BF16/raw/main/config.json",
+        "https://huggingface.co/zai-org/GLM-5.4/raw/main/README.md",
+        "https://www.zhipuai.cn/zh/research/164",
+        "https://api.github.com/repos/LMCache/LMCache/pulls/7750",
+        "https://api.github.com/repos/LMCache/LMCache/pulls/7750/files?per_page=100",
+        "https://www.sglang.io/blog/glm-5.4-day0-support",
+        "https://raw.githubusercontent.com/vllm-project/vllm-project.github.io/main/_posts/2026-12-23-glm54-day0.md",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77499",
+        "https://github.com/deepseek-ai/DeepInfer"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-25-lerobot-pr-5605",
+      "event_key": "lerobot-pr-5605",
+      "title": "制造业具身智能训练：LeRobot 怎样拦住一次误开的训练？",
+      "summary": "指定本地目录却缺少训练配方时，LeRobot 现在会中止。恢复抓取训练前还要核对示教批次、检查点与动作空间。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5605",
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5605/files?per_page=100",
+        "https://api.github.com/repos/huggingface/lerobot/commits?per_page=15"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-25-vllm-pr-77316",
+      "event_key": "vllm-pr-77316",
+      "title": "前沿小模型：Jev-Tiny 完成 140 次判别，哪些结果还要复查？",
+      "summary": "vLLM 已接入完整音频判别。Tiny 的首选有两次与参考实现不同，单卡串行回放更快，线上表现和显存成本仍待验证。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77316",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77316/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/commits?per_page=100",
+        "https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny/raw/main/README.md",
+        "https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny/raw/main/config.json"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-25-sglang-pr-60612",
+      "event_key": "sglang-pr-60612",
+      "title": "推理引擎每日变动：SGLang 把 FP4-MX 解量化并入 Triton 解码",
+      "summary": "非 MLA 的平坦 FP4-MX block16 池可按需解量化，DCP 解码除外。vLLM 提前排除装不下的缓存晋升，DeepInfer 的主机卸载提案仍开放。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60612",
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60612/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/commits?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77508",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77508/files?per_page=100",
+        "https://github.com/deepseek-ai/DeepInfer",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/commits?per_page=100",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls?state=all&sort=updated&direction=desc&per_page=30",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/releases?per_page=5",
+        "https://api.github.com/repos/sgl-project/sglang/releases?per_page=5",
+        "https://api.github.com/repos/vllm-project/vllm/releases?per_page=5"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "abf1aac0a37fc1f7876c64f87078176ea47e2722ac75c9fb1f951a3032a5fd3f",
+      "alt": "六项合入。vLLM 提前检查 CPU 容量，H200 配方改选分块 FP8，智谱区分两套权重，LeRobot 拦截缺配方的目录，Jev-Tiny 非流式接入，SGLang 的 Triton 路径对非 MLA 的平坦 FP4-MX block16 池按需解量化，DCP 解码除外。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
