@@ -1,0 +1,190 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-26",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-26",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。部分公告未读通，具身目录、引擎提交和跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "抢占时把 KV 写到哪里，主机满了又该先删哪份？",
+      "summary": "vLLM 把抢占写回扩展到二级存储。SGLang 优先回收设备上仍有副本的 Mamba 主机槽。",
+      "sha256": "90050aca5c3c528b18cb820db0b6dfa0da1e0650126e52ecbe8bb549b15c92c5"
+    },
+    {
+      "id": "hardware-status",
+      "title": "八张 MI300X 分摊索引计算，首词元更快，整次请求呢？",
+      "summary": "SGLang 在 gfx942 上按行分工。并发 2 的受控测试中，首词元延迟 P90 降低 59.5%，端到端 P90 在各组整小时全样本中略升，在共同样本中下降，方向未定。",
+      "sha256": "71c448b798e569a9ed82ae6f1fff73e9c604b7641b92576058a8156db6268174"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "稀疏注意力选前 k 个键，分界桶装满后怎么办？",
+      "summary": "SGLang 修复 LiteTopK 的 BF16 候选溢出，并将 DSA 环形索引池的预算与实际分配对齐。",
+      "sha256": "89ef0b139e556e840d3146d370a4d2215c91776aae233af42b9c9827649bcdf4"
+    },
+    {
+      "id": "embodied-training",
+      "title": "机械臂到达起始位姿，离完成任务还有多远？",
+      "summary": "72 小时回看两篇实机论文。STARS* 评估能否对准操作起点，另一项 UR3 实验记录完整接触任务。",
+      "sha256": "a57a98b95a0c39e1bd52d656e80e1b6bf7724e27181797d83ee9907d77ff2056"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Qwen3.6 的语言侧已用 FP8，视觉塔还在跑 BF16 吗？",
+      "summary": "SGLang 让适配的视觉层参与在线量化。单卡 1080p 测试中，编码耗时和完整服务吞吐要分开看。",
+      "sha256": "f3f576622a7c44fcce62035de29a560f4c9943d15255dc57b05d6882fa7f9b21"
+    },
+    {
+      "id": "inference-engines",
+      "title": "vLLM 0.36.0 发布，安装包和发布页相隔约四分钟",
+      "summary": "PyPI 的 Linux x86_64 安装包先上传，GitHub 随后发布正式版。说明列出 Qwen4 MoE 的三类硬件支持。",
+      "sha256": "8fc7917e5eb1bf05070647ffafe30ba76a380a2471599192e40835d92b8f55fb"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-26-vllm-pr-77597",
+      "event_key": "vllm-pr-77597",
+      "title": "分层卸载支持抢占时写回",
+      "summary": "文件、对象和键值存储可承接抢占写回，可写 P2P 仍需在计算时写入。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77597/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-26-sglang-pr-57437",
+      "event_key": "sglang-pr-57437",
+      "title": "优先回收重复的 Mamba 主机槽",
+      "summary": "HiCache 写回模式先找设备仍有副本的状态，保留设备端的最近使用顺序。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/57437/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-26-vllm-pr-69260",
+      "event_key": "vllm-pr-69260",
+      "title": "SM12x 启动时检查 DeepGEMM 编译器",
+      "summary": "实际 nvcc 低于 13.0 时回退，PyTorch 的 CUDA 版本标记无法代替编译器检查。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/69260/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-26-sglang-pr-59699",
+      "event_key": "sglang-pr-59699",
+      "title": "gfx942 按行拆分 GLM 预填充索引",
+      "summary": "八张 MI300X、TP8、模拟接受长度 2.94，并发 2 的首词元 P90 降低 59.5%，端到端 P90 在各组整小时全样本中略升，在共同样本中下降，方向未定。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/59699/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-26-sglang-pr-58288",
+      "event_key": "sglang-pr-58288",
+      "title": "LiteTopK 修复 BF16 分界桶溢出",
+      "summary": "候选超过 256 个时重读整行，避免后到的高分键被截掉。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/58288/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-26-sglang-pr-61433",
+      "event_key": "sglang-pr-61433",
+      "title": "DSA 索引池按实际行数核算预算",
+      "summary": "环形池预留备用行和屏蔽写入行，修正原先少算一行的问题。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61433/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-26-embodied-coverage-20261226",
+      "event_key": "embodied-coverage-20261226",
+      "title": "具身检索与两篇实机论文回看",
+      "summary": "主窗定向检索零返回，72 小时两页共 36 个不同编号。到达起始位姿与完成任务分开记录。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612242220+TO+202612252220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612222220+TO+202612252220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/abs/2612.40330v1",
+        "https://arxiv.org/html/2612.40330v1",
+        "https://arxiv.org/abs/2612.41192",
+        "https://arxiv.org/html/2612.41192v1",
+        "https://api.github.com/repositories/748713144/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612222220+TO+202612252220%5D&sortBy=submittedDate&sortOrder=descending&start=30"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-26-sglang-pr-61143",
+      "event_key": "sglang-pr-61143",
+      "title": "视觉塔按层启用在线 FP8",
+      "summary": "Qwen3.6-35B-A3B 单卡测试，1080p 批量 1 的视觉编码从 57.90 降到 50.67 毫秒，须检查分片对齐。",
+      "source_urls": [
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=3&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61143/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-26-vllm-pr-75854",
+      "event_key": "vllm-pr-75854",
+      "title": "Qwen3-VL 保留裁剪视频的跨块位置",
+      "summary": "相同输出也可能掩盖对数概率偏差，需用相同视频比较缓存命中和未命中。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75854/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-26-vllm-release-0-36-0",
+      "event_key": "vllm-release-0-36-0",
+      "title": "vLLM 0.36.0 正式发布",
+      "summary": "Linux x86_64 wheel 上传早于 GitHub 发布。说明列出 Qwen4 MoE 支持，未验证同期主线变更是否入包。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/releases?per_page=20",
+        "https://pypi.org/pypi/vllm/0.36.0/json",
+        "https://api.github.com/repos/vllm-project/vllm/git/ref/tags/v0.36.0",
+        "https://api.github.com/repos/vllm-project/vllm/git/commits/770a0d5eab903ce8c34f7fd24334cb190dabae94"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "2cc97207b0745b7a94b95466e55f854f7da74539b6530f0eb6c7fdfce038e274",
+      "alt": "12 月 26 日部分晨报。分层卸载、MI300X、稀疏索引、实机接触、视觉塔和 vLLM 0.36.0。"
+    },
+    {
+      "path": "assets/mi300x.png",
+      "sha256": "0349cb86055e6f3d1ae0e37536307eac32c660e41ff8f2f1296edd021622a759",
+      "alt": "作者在单机八张 MI300X、TP8、GLM-5.3 FP8 MTP、模拟平均接受长度 2.94、并发 2 时，统计各组整小时全部请求，端到端 P90 从 31.510 升至 31.996 秒。仅统计共同的 333 条请求则降至 28.647 秒，区间跨零。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}

@@ -4680,6 +4680,54 @@
       "revision": 1,
       "fingerprint": "0916b45ab8fb2c31a132d3eeaf626536c10a2eec6c36700bfe4a7acc668bfed6",
       "content_sha256": "188d172ddd6ae65cb98185580a0b39286592815b5e5afad2ec72d8196415079d"
+    },
+    {
+      "id": "2026-12-25-lerobot-pr-5605",
+      "event_key": "lerobot-pr-5605",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "682df542cce426a7d070c26a430dd2e54f7617fa646505578c13f74082696c11",
+      "content_sha256": "f1ff11cd8e270e78e800033d9de9b475e6a6fb0424ef2885a0f96ec43496b30d"
+    },
+    {
+      "id": "2026-12-25-sglang-pr-60612",
+      "event_key": "sglang-pr-60612",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "624416a546fa8ab4487fedbf094037f2c033238e8084b55958120412ea146d63",
+      "content_sha256": "7f39022cdddaf2160eefd56001969617d568002bc7a25b714c5a79999652e40f"
+    },
+    {
+      "id": "2026-12-25-vllm-pr-77316",
+      "event_key": "vllm-pr-77316",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "98be0a2db954bbb8eedd72fec3119a06f5622f7cda0fb5339d1d25407bdf6785",
+      "content_sha256": "dd2817f66aa70a6dff4bde372b4b814a53e36fd808545d3c7660a432b0dcc12c"
+    },
+    {
+      "id": "2026-12-25-vllm-pr-77499",
+      "event_key": "vllm-pr-77499",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "11df3e76f4e6d71621feddf1bff8ff4f77daa91864e3213ba10e2ea8922f37e4",
+      "content_sha256": "30ed00219445dbae8206c48dc8a1b5685847f1e9ebb23672e18d197042fdb6c4"
+    },
+    {
+      "id": "2026-12-25-vllm-pr-77508",
+      "event_key": "vllm-pr-77508",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "4fe7bcd52690053ab5c0daa81d4b3f4c6c755200e0747534c99108387999a39c",
+      "content_sha256": "52bf9bda51d4cead853a19259766318257c09f54aca1ae431bf68a7f7da22746"
+    },
+    {
+      "id": "2026-12-25-zai-glm-5-pr-196",
+      "event_key": "zai-glm-5-pr-196",
+      "date": "2026-12-25",
+      "revision": 1,
+      "fingerprint": "c2baa3bc6ced9cc17b85adf24e3e14d86171ac4d05da95ff19eeae66cab58e2c",
+      "content_sha256": "a6da8ca93ca985be17d8cbf52ecdc4b7bf63e27018d1f42adf9d4438a157a312"
     }
   ]
 }
