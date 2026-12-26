@@ -1,0 +1,210 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-27",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-27",
+  "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。GLM 博客原入口返回 404，两处官方备用可读。具身目录、引擎提交与跨仓检索未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "一张 B60 怎样装下 30B 模型的专家权重？",
+      "summary": "SGLang 把专家权重按需换入 XPU。跨节点共享前缀时，另两项改动分别保护在读槽位和补读失败区间。",
+      "sha256": "d21594f102e5e5187d76492b3609f6ab8451c66abe2e105db2aea8169e65cb24"
+    },
+    {
+      "id": "hardware-status",
+      "title": "四张 GB300 跑长请求，纯解码快 34%，输出吞吐提高 5.1%",
+      "summary": "固定 DCP4 后切换解码后端，预填充仍用 Triton。另一项调度改动把长 KV 请求排到前面。",
+      "sha256": "efcaacd6fd56f94f34dd6e1f1071381dcb9394a02bc185e52611093a575e6e59"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "长前缀在中途分叉，滑动窗口该留在哪一层？",
+      "summary": "SGLang 把中间续点、写入三级存储的策略和中途让出执行后的恢复条件分开处理。",
+      "sha256": "03b9cc30bb8a17f8888834019ef9da231b3ed29b110aca12c76b304d82b9fcc6"
+    },
+    {
+      "id": "embodied-training",
+      "title": "触觉怎样帮助操作，更多视频示范能否提高成功率？",
+      "summary": "72 小时回看两篇论文。SuTaR 给出三项实机对照，WAM 在仿真里比较相同训练预算下的示范覆盖。",
+      "sha256": "410ad55461f5b4a957cf88e20cb6899ffe6e16b890ee69625eec9fe53fd7352c"
+    },
+    {
+      "id": "small-model-status",
+      "title": "Qwen4 能加载哪些 LoRA 模块？",
+      "summary": "SGLang 修复加载时的维度查询。八个提示的贪心解码与训练框架逐词元一致，QSA 和 PLE 专有投影仍未覆盖。",
+      "sha256": "e26539b01ccbff5b70917b36222f9b4a91c2b13185334f3b6837e4d92210912d"
+    },
+    {
+      "id": "inference-engines",
+      "title": "vLLM 拆分 FA2 混合批次，LoRA 换权重可隔离前缀缓存",
+      "summary": "FA2 实验分列离线吞吐和在线词元间隔。SGLang 分清标签、安装包和发布记录，DeepInfer 仅报告已查范围。",
+      "sha256": "a9cd679cfdfb7bf233b8424efe7c0de559dc04c628f9ef3fc10ea8b62c311671"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-sglang-pr-55740",
+      "event_key": "sglang-pr-55740",
+      "title": "Intel XPU 按需装入专家",
+      "summary": "单张 24 GB B60 运行 BF16 Qwen3-30B-A3B，每层驻留 24/128 个专家，主机权重存储占 55 GiB。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55740/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-61539",
+      "event_key": "sglang-pr-61539",
+      "title": "Supernode 延后复用在读槽位",
+      "summary": "淘汰逻辑键后继续按物理池和槽跟踪读者，避免跨节点读取遇到覆盖。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61539/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-61540",
+      "event_key": "sglang-pr-61540",
+      "title": "对端前缀传输失败后分段补读",
+      "summary": "预选存储覆盖区间，失败后仅补读有副本的相应片段。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61540/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-37208",
+      "event_key": "sglang-pr-37208",
+      "title": "SM103 合批时让长 KV 请求先运行",
+      "summary": "四张 GB300、TP4、MTP 热缓存长短混跑，并发 256，输出吞吐中位数提高 9.3%，冷缓存未测。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/37208/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-32795",
+      "event_key": "sglang-pr-32795",
+      "title": "TRTLLM MHA 支持目标模型普通解码的 DCP",
+      "summary": "四张 GB300、非分离部署、无推测解码，长请求并发 64，固定 DCP4 后相对 Triton 纯解码快 34%，输出吞吐提高 5.1%。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/32795/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60652",
+      "event_key": "sglang-pr-60652",
+      "title": "分块预填充可选保留内部滑动窗口",
+      "summary": "默认关闭，配置页对齐间隔后可保留内部窗口，帮助分叉请求复用前缀。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60652/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60653",
+      "event_key": "sglang-pr-60653",
+      "title": "中间续点的窗口可仅驻留设备",
+      "summary": "L3 缓冲模式可选择省去内部窗口备份，完整注意力 KV 和末端窗口仍写入。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60653/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60828",
+      "event_key": "sglang-pr-60828",
+      "title": "中途检查点遵循窗口备份策略",
+      "summary": "启用选项后可省去分块中途的窗口写入，乐观预填充让出执行仍保留重试状态。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/60828/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-27-embodied-coverage-20261227",
+      "event_key": "embodied-coverage-20261227",
+      "title": "具身检索与 72 小时回看",
+      "summary": "主窗定向查询返回 0 条，72 小时查询返回 19 条。SuTaR 分列仿真与实机，WAM 的示范数量对照限于仿真。",
+      "source_urls": [
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612252220+TO+202612262220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612232220+TO+202612262220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://arxiv.org/abs/2612.41454v1",
+        "https://arxiv.org/html/2612.41454v1",
+        "https://arxiv.org/abs/2612.40558v1",
+        "https://arxiv.org/html/2612.40558v1"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-59505",
+      "event_key": "sglang-pr-59505",
+      "title": "Qwen4 外层向文本模型查询 LoRA 目标",
+      "summary": "BF16、TP1、rank 32 下八个提示逐词元匹配训练框架，QSA 索引与 PLE 专有投影尚未覆盖。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/59505/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-27-vllm-pr-58013",
+      "event_key": "vllm-pr-58013",
+      "title": "FA2 分开处理预填充与解码",
+      "summary": "A800 单卡离线总吞吐均值从 9,005 升至 9,922 词元/秒。在线每秒 6 个请求时，P99 词元间隔下降，输出吞吐不变。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/58013/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-27-vllm-pr-77789",
+      "event_key": "vllm-pr-77789",
+      "title": "LoRA 版本可纳入前缀缓存键",
+      "summary": "权重原地更新时，调用方可提供新版本隔离 KV，既有请求不会自动重建键。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77789/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "302037b8f90c2d51137551309397937d98d2a1db459505fa4953f21dc8b9919b",
+      "alt": "12 月 27 日部分晨报。B60 专家分页、GB300 解码、滑动窗口、触觉适配、Qwen4 LoRA 与 vLLM 混合批次。"
+    },
+    {
+      "path": "assets/dcp.png",
+      "sha256": "a6fac05acf4bad1e8249753ba9e111ecab515de52c7a35dd40e8c4f39b30ec98",
+      "alt": "四张 GB300，TP4、DCP4，随机词元输入 131072、输出 4096、并发 64。TRTLLM MHA 相对 Triton 的纯解码速度按满并发日志计算提高 34%，输出吞吐提高 5.1%。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
