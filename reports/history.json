@@ -4808,6 +4808,102 @@
       "revision": 1,
       "fingerprint": "946bbd3fa0481bf4b2ba80ad8844e437774b667bcf64e5df195e09a91b93d379",
       "content_sha256": "4ebead7a608237eabc9925c6d7b043f3bc13ef96118447496e13e45fe2615266"
+    },
+    {
+      "id": "2026-12-27-embodied-coverage-20261227",
+      "event_key": "embodied-coverage-20261227",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "2840e91061e369f1c7cd5a2320b59ae12ca83b60a750916ffc237b25ed6fd60f",
+      "content_sha256": "9d277ec887857da0502a1d1048f2422c5029c47de4342033a0e0a930965a2163"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-32795",
+      "event_key": "sglang-pr-32795",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "2b27fc0b52d373576749091c8497aace59ce4e71ca17cb0bf20674aaac44aa88",
+      "content_sha256": "e834305a70152bb6c050f8f42edc1e79e5e1144ff309c79618370e13d56ada8e"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-37208",
+      "event_key": "sglang-pr-37208",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "915f60ee3b9a2ac9aa6cfc67e107b8f9825eb239c90c03451e6a734fdf0e9aff",
+      "content_sha256": "a726194bd508974f401e29f7a79dd1b632842884bd666cb8a653f992ea882eb7"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-55740",
+      "event_key": "sglang-pr-55740",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "280170afec49d620b16329324bd3e20505af1a333f6ec4bc79a9ff631e615fd7",
+      "content_sha256": "33e84c3f28a667520de6f1d6bfec7d7d54a0477fdec180e6748f983eb003c7e6"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-59505",
+      "event_key": "sglang-pr-59505",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "5082501b27db4aefe280df80b46819b52f7a90ce0c64c0ea4a1af5f0dec4c8ac",
+      "content_sha256": "b0b4788119cf9e0264d817ee031d51eed5362bcf3ae4d595460233613d7f2225"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60652",
+      "event_key": "sglang-pr-60652",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "f3b91701120af2497e23e5fd6626e666b6a679afc84d12b72a51d5aee317d4ef",
+      "content_sha256": "a32642610a2681e86407b567963acd328afb028b76a2cf054e51e159eccb6a39"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60653",
+      "event_key": "sglang-pr-60653",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "0b85e344d9fa25996ff7688b2b8e20d4dd07fe44ed3298a3ef16bc92a70a0601",
+      "content_sha256": "5e6126ef63771f56e46a85ccbef233198a2979cdf5a7eaf712c47bcd8e68b598"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-60828",
+      "event_key": "sglang-pr-60828",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "a1e763d2321579462351fc6fa8ebf10df9becd588c0429d9defb0e186dd96e34",
+      "content_sha256": "c2cb036a6718adaabcf66da635d884dede63fa4fc7a727ff2d7c94fca2160dfc"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-61539",
+      "event_key": "sglang-pr-61539",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "6727bc40caca6d2215c463f122f467bc5eb024c4cf124a8db3591855bf65d32e",
+      "content_sha256": "20ae2bafce5cabfc03a988e6176aa329eeef5dcc030093236d5845b0cd22e408"
+    },
+    {
+      "id": "2026-12-27-sglang-pr-61540",
+      "event_key": "sglang-pr-61540",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "a3a508ccf1a5480395d1409730446d03ae24a84ecb612ab59c2b967366d0a75f",
+      "content_sha256": "bfabc0d0b8fab88cfaf0842b3fe9a574735f9ddba8bfdd2ce4374b446dde6d2e"
+    },
+    {
+      "id": "2026-12-27-vllm-pr-58013",
+      "event_key": "vllm-pr-58013",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "60c1025a29a69022f8c07da553b65b263ecc3271df12010686689ab1e12cb799",
+      "content_sha256": "73d07eff862900f68ab08df1ad29b153350dd6f8d7fe35255cc29226ce5fbd3e"
+    },
+    {
+      "id": "2026-12-27-vllm-pr-77789",
+      "event_key": "vllm-pr-77789",
+      "date": "2026-12-27",
+      "revision": 1,
+      "fingerprint": "506ddb07980da174cf50a77e34a2205d2046a5e63e2d7b24e689acde796fbe58",
+      "content_sha256": "1627ec170b41a59425ed4f9903d26290ddfb380b5396799f4b1c1abee731eaf6"
     }
   ]
 }
