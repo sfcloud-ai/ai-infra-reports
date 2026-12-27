@@ -3665,6 +3665,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-27/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-28",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-28",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。GLM 博客原入口返回 404，两处备用可读。具身目录、引擎记录和跨仓检索未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "请求被抢占过，下一轮还能复用解码状态吗？",
+          "summary": "vLLM 在请求正常结束时重新检查可保存的状态。另一项改动让预填充与解码端采用不同的并行布局。",
+          "sha256": "340c63b104dd2e99bcf2e7b970451b32443199083e131d196cbc44ea02f78869",
+          "path": "reports/2026-12-28/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "B300 验证草稿词元，为什么选宽度 4？",
+          "summary": "SGLang 在指定的非树形 GDN 验证路径缩窄分块。作者同时检查归约顺序、贪心输出和服务吞吐。",
+          "sha256": "21ba06667148cd239299f565bac6d9651da605267bcd8cf4479420b45f025d13",
+          "path": "reports/2026-12-28/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "路由专家用 NVFP4，共享专家保留 BF16，加载时怎样避免丢权重？",
+          "summary": "SGLang 修复 GLM-5.3-Flash 混合精度检查点的两处问题。第一处让模型启动失败，第二处可能让已启动的模型重复输出。",
+          "sha256": "90b04bbd610a70da6fd72e9b4e31a7e8bb0169866b62b6b56e5b66ea4cf7f069",
+          "path": "reports/2026-12-28/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "接触前先调整动作块，机器人能否少用力？",
+          "summary": "168 小时回看 Constrained Chunking。四项实机实验观察训练收敛和接触力，主窗内的定向检索没有返回新论文。",
+          "sha256": "5da7b43d2501f1f106127079fcd5766810a47f50e1b6082cd740a4da0105e310",
+          "path": "reports/2026-12-28/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "96 路视觉会话多出近 6 GiB 显存余量，延迟中位数也上升",
+          "summary": "SGLang 限制图像分块与并发预处理，缓解多轮显存压力。另一项 Qwen3-VL 优化只测量了视觉阶段的临时内存。",
+          "sha256": "71f84f88e87597fe9abaaf30c9e965653ef1d5ca2c89288344313aa16921b557",
+          "path": "reports/2026-12-28/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "同一个 TP4 模型，怎样只让注意力层分担预填充？",
+          "summary": "vLLM 为不同层设置并行组。SGLang 本期按主线合入记录，两个引擎的既有版本均只作回看。",
+          "sha256": "c3b7bcc26453a36efe2e26d2f60026e48fdcbc07269f53865f4e498792aaa3ee",
+          "path": "reports/2026-12-28/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-28/"
     }
   ],
   "entries": [
@@ -12595,6 +12648,137 @@
       "article_id": "inference-engines",
       "fingerprint": "506ddb07980da174cf50a77e34a2205d2046a5e63e2d7b24e689acde796fbe58",
       "date": "2026-12-27",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-vllm-pr-77526",
+      "event_key": "vllm-pr-77526",
+      "title": "恢复后正常完成的请求可保存解码检查点",
+      "summary": "结束时按实际缓存状态筛选，曾被抢占的请求也有机会在下一轮复用主机副本。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77526/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "440f750ce6ad2c35d2e9e4d5009b9aaabe6f44c1ec05af41480b7694cb9c9f76",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-vllm-pr-75239",
+      "event_key": "vllm-pr-75239",
+      "title": "MoRIIO WRITE 对接不同的并行布局",
+      "summary": "MI355X 上 PP8 预填充可写到 TP8、DCP8 解码端。AgentX 模拟接受长度 3.363，单组解码在并发 128 时已饱和。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75239/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "47d2802dbcaf821dde76400d4c96d786b86d8c53f873b3648f6e95be481291da",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-sglang-pr-61140",
+      "event_key": "sglang-pr-61140",
+      "title": "B300 为符合条件的 GDN 验证缩窄分块",
+      "summary": "非树形、BF16 输入和 FP32 状态下按批量选用 BV=4。单卡 DFlash2 对照中并发 1 吞吐提高 6.04%，并发 4 提高 1.96%。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61140/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "176dc557d67886e7462faf5c97d46b7f7f774702ad6d8714fbc00a4ab831fc14",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-sglang-pr-53086",
+      "event_key": "sglang-pr-53086",
+      "title": "GLM-5.3-Flash 按量化配置判断共享专家能否融合",
+      "summary": "修正投影层名称映射，避免将 BF16 共享专家放入不兼容的 NVFP4 路由专家布局。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/53086/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "367d299d6e31e1c28851a65cfa3628b921d35f0d48509c8e5ed0a65bae583915",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-embodied-coverage-20261228",
+      "event_key": "embodied-coverage-20261228",
+      "title": "具身检索与 168 小时回看",
+      "summary": "主窗和 72 小时定向查询均返回 0 条。回看四项实机任务的动作块修正，训练收敛速度不能换算成产线节拍。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.40531",
+        "https://arxiv.org/abs/2612.41192",
+        "https://arxiv.org/html/2612.40531v1",
+        "https://arxiv.org/html/2612.41192v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=30",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=60",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612202220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=90",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612242220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612262220+TO+202612272220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "e1675b7406ce3d2902674a67ad019ccb7747eabb3dd01e70a9e9c43bc03c87a2",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-sglang-pr-61148",
+      "event_key": "sglang-pr-61148",
+      "title": "多轮视觉请求限制显存增长",
+      "summary": "单卡 FP8 模型 96 路八轮对照，余量从 23.7 升至 6,101.7 MiB，端到端延迟中位数从 12,991 升至 13,647 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61148/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "add79fc8d85cc0298e3900244f4e1f6672496a0fdb26ee4809a68b7c37a41e67",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-sglang-pr-61739",
+      "event_key": "sglang-pr-61739",
+      "title": "Qwen3-VL 视觉塔分块处理大图",
+      "summary": "GB300 上 65,536 个图块时，第 0 块 MLP 残差阶段临时内存从 1,365.000 降至 129.875 MiB。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61739/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "04509ea28c0fddd15b2cd9a1108a3c0390348df3fe3f9459ff7303977af89608",
+      "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-28-vllm-pr-71466",
+      "event_key": "vllm-pr-71466",
+      "title": "vLLM 按层设置并行组",
+      "summary": "注意力、查询投影和索引器可分别指定并行参数。注意力 TP 与 PCP 的乘积受模型 TP 约束。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/71466/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://api.github.com/repositories/599547518/pulls/71466/files?page=2&per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "4ee5b7a285b118955b0113f36ed1032633f0b30d526b5740b1649eeea198900e",
+      "date": "2026-12-28",
       "revision": 1
     }
   ]
