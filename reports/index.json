@@ -3718,6 +3718,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-28/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-29",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-29",
+      "subtitle": "部分晨报｜覆盖缺口：架构、引擎。部分公告、权重渠道及三家引擎的开放 PR 未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：重复图片从 SSD 回迁，首词能省多久？",
+          "summary": "Qwen3.6 八卡回放中，启用 SSD 后平均首词等待从不共享时的 3.66 秒缩短至 1.48 秒。决定是否值得复用，要先看实际恢复率和队列等待。",
+          "sha256": "affd2b81be02546bc25f18f34cac6927c71ced3c9519f00a2ed444704c73f412",
+          "path": "reports/2026-12-29/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：MI300X 首词变快，整轮请求省了多少？",
+          "summary": "把提示末尾的回放拆成四批，同时把首次编译移到预热。匹配请求并排除一次长停顿影响后，端到端 P90 只降了 1.2%。",
+          "sha256": "794a1cd783b9e9835c6026c12bf11245489b377f15b338de3e73c36e0ab7dc82",
+          "path": "reports/2026-12-29/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：MAGI-2 提交 482B 权重，GLM-5.3 压缩检索索引",
+          "summary": "MAGI-2 每个 token 约激活 27B 参数，容量规划仍要从完整权重算起。GLM-5.3 在 MI355X 上改用 MXFP4 索引后，整池可容纳的 token 增加约 3.1%。",
+          "sha256": "83a2332c613f4b4098869f06af418f7777c2cd6957d64ab2785a6328f09197de",
+          "path": "reports/2026-12-29/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：双臂插接示教要核对哪两张表？",
+          "summary": "LeRobot 修复了分组动作名展开，并在批次转换时保留每行数据来源。重算统计量前，先把关节顺序和每行对应的数据集对上。",
+          "sha256": "4576750473036510c5081fbd02642cf90f81a2f975d5e72795811f499a0055de",
+          "path": "reports/2026-12-29/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：Gemma 4 音频塔跟随引擎精度，首个请求还要测什么？",
+          "summary": "RTX 3090 上两项音频回归从失败转为通过。E4B 的转录示例与 BF16 一致，部署成本仍需按实际加载权重和音频长度测量。",
+          "sha256": "88f0ed760df2598121c67be89b3b7b2fec17f539a5846376fd197365d80e8bc0",
+          "path": "reports/2026-12-29/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：vLLM 修复分片位置编码，SGLang OCR 吞吐与等待分化",
+          "summary": "vLLM 分片跳过本地写入时仍须做旋转编码。SGLang 每秒处理更多页面，但流式块间 P95 变长。DeepInfer 的 SM90 提案已关闭，未合入。",
+          "sha256": "e8196f258982ff1d0eecd9ddff481c695cc09acf5fe7e4315e599f1059aa31dc",
+          "path": "reports/2026-12-29/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-29/"
     }
   ],
   "entries": [
@@ -12779,6 +12832,132 @@
       "article_id": "inference-engines",
       "fingerprint": "4ee5b7a285b118955b0113f36ed1032633f0b30d526b5740b1649eeea198900e",
       "date": "2026-12-28",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-vllm-pr-68903",
+      "event_key": "vllm-pr-68903",
+      "title": "图像嵌入从 SSD 回迁，三轮回放的平均首词时间降到 1.48 秒",
+      "summary": "调度器只查本步选中的图像。命中时预留恢复空间，后台 GET 到锁页内存，经复制流搬上 GPU，完成后才能使用。未命中则本地编码，新结果异步写入。BF16 Qwen3.6-35B-A3B 八卡回放，不共享、仅 DRAM、启用 SSD 的平均首词分别为 3664.21、3623.09、1480.09 毫秒。 选定回放中下降 59.61% 的基线为不共享。七次初始 PUT 返回 -200。图像嵌入复用不证明权重或跨租户 KV 能共享，也没有证明显存可按固定比例超配。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/68903"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "196a3bd1c95d2aada4e934d6c2ec1228339689b23c955b7dfbad9997c2b1016b",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-vllm-pr-75800",
+      "event_key": "vllm-pr-75800",
+      "title": "MI300X 将滑窗回放分成四段，首词尾延迟还受首次编译影响",
+      "summary": "DeepSeek-V4.1-Flash 在 MI300X TP8 特定预设下，将结束提示的 128 行回放拆为四批 32 行走已有解码内核，并把若干首次编译移至预热。单并发一小时两组首词 P90 分别为 1.063 和 0.276 秒。 343 对 393 个请求，新增 50 个并行子任务。交互速率 P90 全体下降 10.3%，共同请求下降 1%，95% 区间跨零。回放非逐位一致，未证明对 NVIDIA、RDMA 或存储有效。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75800"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "1ec54444aa370b1acd082ae396dca1b06df93a4eb597b41c916c5529e99c52eb",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-sand-ai-magi-2-weights-43a3c128",
+      "event_key": "sand-ai-magi-2-weights-43a3c128",
+      "title": "MAGI-2 提交 482B 模型权重，先区分激活量与每卡峰值",
+      "summary": "北京时间 12 月 28 日 22:07:46 提交推理代码，23:57:01 提交权重。40 层扩散 Transformer 的第 2 至 37 层每头 256 选 8，音视频与文本在同一时间轴，16 步去噪。官方卡列总计 482B、每 token 约 27B 激活。BF16 主体分 41 片，约 965 GB。 提交时刻不能当首次开放或 API 上线。营利机构内部评估也须另获书面许可。LMSYS 约 28B 激活与卡片口径不同。未核实通用引擎稳定发行版或共享、托管缓存兼容性。",
+      "source_urls": [
+        "https://huggingface.co/api/models/sand-ai/MAGI-2/commits/43a3c128df8df62625dde2742306ce401c3cef34"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "6386c25f71bf6c8b7559e9e552db8935372f878312ecf767253654b0093eafc7",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-vllm-pr-61985",
+      "event_key": "vllm-pr-61985",
+      "title": "GLM-5.3 稀疏检索索引改用 MXFP4，整池能多装约 3.1% 的 token",
+      "summary": "ROCm gfx950 加 AITER 路径可选 MXFP4 索引键和查询，复用分页打分，默认仍为 FP8。MI355X TP4 上 GLM-5.3 同一测试修订两组分别容纳 3426048 与 3531648 个 token。 同节点不同卡，每点一次，三种合成任务、三档长度每格 20 个提示。短 GSM8K 不触发筛选，不能代替长上下文验证。未验证 H100/H200。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/61985"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "235fedff5f85df56878ccb2bd5038c354483a1bac7cef09bdca069d85a860146",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-lerobot-pr-5814",
+      "event_key": "lerobot-pr-5814",
+      "title": "双臂插接示教重算相对动作，两个夹爪仍用绝对值",
+      "summary": "分组动作名原来会在切片时触发 KeyError。离线统计现在与策略构建共用展开规则。CPU 回归得到预期均值，aloha_sim_insertion_human 命令完成，14 维中两个夹爪保留绝对值。 仿真数据处理和 CPU 测试不提供实机插接成功率、训练吞吐或安全性结论。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5814"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "c0f3cfea68fdbbdba725e3147dda759ace66362abc5591bf48505511dc1fa2c1",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-lerobot-pr-5834",
+      "event_key": "lerobot-pr-5834",
+      "title": "混合数据集的动作转换保留每行来源",
+      "summary": "在批次转为处理器步骤数据时保留 dataset_index，支持往返。相同的归一化零值可以对应不同绝对角度，形状检查无法发现误用统计量。 只保留来源元数据，没有自动按行选择统计量。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5834"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "c284297ace13e14e8de0f5ff7ab3cf89239462d4df68f2e92c9c64738c333c1c",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-vllm-pr-77280",
+      "event_key": "vllm-pr-77280",
+      "title": "Gemma 4 音频塔在构造时跟随引擎精度",
+      "summary": "Gemma 4 E2B、E4B 与 EmbeddingGemma 2 的卷积按配置使用 BF16，替换的线性层却随引擎。改用一致精度后 RTX 3090 两个音频回归用例通过。 有效规模不等于 MoE 激活数。单机转录对齐不能证明任务质量提升、成本下降或多卡兼容。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77280"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "b4c0d8120767e0bf46ee6e8bfea17491cbd749c806c448cb4f27d7d9682f3bf2",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-vllm-pr-64520",
+      "event_key": "vllm-pr-64520",
+      "title": "分片没有本地槽位，MLA 仍需旋转位置编码",
+      "summary": "vLLM 修复 DCP 下融合内核的提前退出。所有 token 都旋转 q_pe 与 k_pe，槽位为 -1 时只跳过 KV 写入。两张 H100、TP2 DCP2 的 DeepSeek-Coder-V2-Lite-Instruct 在 GSM8K 上关闭融合 77.1%，旧融合 1.5%，修复后 78.1%。 1319 题、每题五个示例、贪心解码。修复前后差异提示正确性风险，不能把较关闭融合高出的一个百分点解释成普遍能力提升。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/64520"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "8e9c39ea64c4d7ce759dbf6360723570543259c883e73162816db7b11e0dc336",
+      "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-29-sglang-pr-61019",
+      "event_key": "sglang-pr-61019",
+      "title": "DeepSeek-OCR-2 提高每秒页数，流式块间 P95 变长",
+      "summary": "SGLang 按局部裁剪数量复用视觉图，传 uint8 像素、GPU 查表归一化。单 H100 80GB、32 并发、512 页 olmOCR-bench，非流式稳态每秒 4.152 到 5.148 页。流式块间 P95 从 5.1 到 7.0 毫秒。 组合结果不能全部归给图回放。没有覆盖其他并发、其他卡和 OCR 初代。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61019"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "68c135ea280c45744513e9837960b9a5e66e2ce740a44514e4efaf7ea910bb4f",
+      "date": "2026-12-29",
       "revision": 1
     }
   ]
