@@ -3771,6 +3771,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-29/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2026-12-30",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2026-12-30",
+      "subtitle": "部分晨报｜覆盖缺口：架构。部分公告和权重渠道未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "模型服务与 GPU 超配：引擎退出后，每卡为何仍占 72,730 MiB？",
+          "summary": "vLLM 复用驻留权重缩短重启等待。调度器要同时查清外部持有的显存和本该留在主存的表。",
+          "sha256": "f04ae32b2fb9b9f30de1ae178c9daa5508ea23e32a0005f9dd2bd84e26b3485c",
+          "path": "reports/2026-12-30/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "硬件与算力平台：GB300 少一次复制，16 并发时尾延迟仍上升",
+          "summary": "Qwen3.8 的 4K 预填充前向缩短约 3.5%。线上选型还要看不同并发下的词间隔。",
+          "sha256": "f1a8708fe4d7432d1d3280d5d9214f5d7a55fda227922610c42545fd1f44758f",
+          "path": "reports/2026-12-30/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "模型与架构：Qwen4 如何让八行查询共读 KV 块",
+          "summary": "SGLang 合入 SM90 稀疏预填充内核。H200 合成索引显示读取可加速，驻留预算仍要按实际权重和缓存核算。",
+          "sha256": "f956972a2fc11c359808e58f45f4576d000b6f38ab4dd370510b572b87c411ec",
+          "path": "reports/2026-12-30/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "制造业具身智能训练：SmolVLA 冻结前缀后，哪些梯度还要算？",
+          "summary": "LeRobot 在审方案保留状态投影和动作专家的训练。批量 32 的峰值降至 2.60 GB，仍需验证工位任务。",
+          "sha256": "efec58817db8f4533aaf7989579d2e1240a5f2cc1ab0cff2175359c30bddb0a3",
+          "path": "reports/2026-12-30/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "前沿小模型：LFM3 八段音频合批，编码省时要多留多少显存？",
+          "summary": "GB10 上八段同形输入的编码与投影耗时减半以上，贪心生成的改善要小得多。",
+          "sha256": "32099b11a47dba7d4dd272963597eb5fb9f390898aaceb181267e123e053844f",
+          "path": "reports/2026-12-30/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "推理引擎每日变动：解码回退要留几行，专家扩容会停多久？",
+          "summary": "vLLM 修正压缩状态传输，SGLang 缩短扩容时的输出停顿，DeepInfer 提议修正掩码宽度。",
+          "sha256": "a62debf3d24b7efc2ec90ac9f7b8bd2f5f909687648796e273915e54d4ee7ccf",
+          "path": "reports/2026-12-30/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2026-12-30/"
     }
   ],
   "entries": [
@@ -12958,6 +13011,141 @@
       "article_id": "inference-engines",
       "fingerprint": "68c135ea280c45744513e9837960b9a5e66e2ce740a44514e4efaf7ea910bb4f",
       "date": "2026-12-29",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-vllm-pr-76924",
+      "event_key": "vllm-pr-76924",
+      "title": "引擎重启时，谁还占着每卡 72,730 MiB？",
+      "summary": "vLLM 以本机套接字托管权重映射句柄。四张 GB200、DeepSeek-V4.1-Flash、TP4 EP4 下，首次填充到健康检查需 859.36 秒，本机复用需 461.37 秒。引擎退出后看不到计算进程，权重仍驻留。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76924",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76924/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "3566ed74d0b3905b2c69071670bb6d7c245cc2cc662d7039fbe08030a4c15e5c",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-vllm-pr-75485",
+      "event_key": "vllm-pr-75485",
+      "title": "卸载混合层时，让常驻主存的表留在原处",
+      "summary": "vLLM 预取只选择加速器权重，禁用 UVA 的回退路径只搬已卸载的权重，避免把原本驻留主存的 Engram 表整张搬上设备。Ascend 910B2C 的八项新增和七项既有检查通过。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75485",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/75485/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "3ab1b603c9f9a7a0b03b094cca60f5b35759b3e8ab3f0313c1ec6f43b3c655f1",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-vllm-pr-78136",
+      "event_key": "vllm-pr-78136",
+      "title": "GB300 省下一次门向量复制，16 并发尾延迟仍上升",
+      "summary": "vLLM 在归一化算子内按步幅读取 GDN 门向量。单卡 GB300 跑 Qwen3.8-Flash-Next-NVFP4，4K 预填充前向两组分别缩短 3.58% 和 3.54%。另测在线 16 并发，吞吐变化中位数为负 1.58%，词间隔 P99 变化中位数为正 3.62%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78136",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78136/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "8b4f085b87c3037df15cd72a6878b2c896dda117c099152fba0570901935e4fb",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-sglang-pr-55526",
+      "event_key": "sglang-pr-55526",
+      "title": "Qwen4 稀疏预填充让八行查询共读键值块",
+      "summary": "SGLang 合入 Qwen4-35B-A3B 的 SM90 内核。相邻八行取选中块并集，逐行保留成员掩码。H200 合成索引下，4K 新提示单次调用从 Triton 的 1444.9 微秒降至 304.9 微秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55526",
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55526/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "df51b69ace2683c931e7a62094e69968168df37eb58b3554b5a12e56e1f2c0f2",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-lerobot-pr-5922",
+      "event_key": "lerobot-pr-5922",
+      "title": "SmolVLA 在审方案让冻结前缀退出反向传播",
+      "summary": "LeRobot 提议用无梯度路径计算冻结图像和语言前缀，保留键值，状态投影与专家继续训练。RX 7800 XT、双路 512×512、BF16、批量 32 的前后向从 1025.9 降到 944.2 毫秒，峰值从 6.31 降到 2.60 GB。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5922",
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5922/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "26d15e3d9d62df9598c06de055948b2185c63154fa68ea8ee547c217085cabe2",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-vllm-pr-78695",
+      "event_key": "vllm-pr-78695",
+      "title": "八段音频合批，编码快一倍，峰值激活也增加",
+      "summary": "vLLM 将等形音频一次送入编码器和投影层。DGX Spark GB10、LFM3-Audio-2B、BF16，批量八的编码与投影从 36.49 降至 16.70 毫秒。八段补齐的英语语音贪心生成三轮中位用时从 0.4086 降至 0.3790 秒，输出 ID 一致。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78695",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78695/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "c1b724f759d33dbb4a05b61079a64b9dbd40ba2f4d9d63c4b101c8d9cc08d048",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-vllm-pr-78697",
+      "event_key": "vllm-pr-78697",
+      "title": "偶数长度提示回退一词，解码端还需要前一行",
+      "summary": "vLLM 为 DeepSeek V4.1 的 KV 传输保留压缩器环尾。GB300 经 NIXL，预填充上下文并行度 2、解码 1，偶数长度 128、256、2052 的保存行数从零到八，相对误差归零。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78697",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78697/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "930b83417ecfe522afce77d7fdbb66291dd8bbdb41ab49bfd1c8621912717bfb",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-sglang-pr-45560",
+      "event_key": "sglang-pr-45560",
+      "title": "专家扩容期间，原节点继续输出",
+      "summary": "SGLang 后台准备 NIXL 连接并复用原节点解码图，在前向边界接纳新节点。DeepSeek-V3 FP8、五节点 H100 80GB，EP32 扩至 40，128 条长流叠加每秒八个短请求，最长输出间隔从同步方案的 36.21 秒降至 1.37 秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/45560",
+        "https://api.github.com/repos/sgl-project/sglang/pulls/45560/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "572347f555b1be622968057e78e2720145bc5ac4278a0a702aaf2f18c83ad839",
+      "date": "2026-12-30",
+      "revision": 1
+    },
+    {
+      "id": "2026-12-30-deepinfer-pr-447",
+      "event_key": "deepinfer-pr-447",
+      "title": "DeepInfer 在审修复让填充词表匹配掩码宽度",
+      "summary": "提案按 logits 宽度和掩码列数乘 32 的较小值切出视图，保持行步幅与尾列，零宽直接返回。避免张量并行填充后的宽度与静态内核签名冲突。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls/447",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls/447/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "d23e2f1eaae4521f90e9156d42c90dd1237661ec00dcea036b7f9d1abade19ee",
+      "date": "2026-12-30",
       "revision": 1
     }
   ]
