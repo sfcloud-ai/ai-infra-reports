@@ -1,0 +1,151 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-31",
+  "revision": 1,
+  "title": "AI Infra 晨报｜2026-12-31",
+  "subtitle": "部分晨报｜覆盖缺口：架构。部分公告和权重渠道未查全。",
+  "articles": [
+    {
+      "id": "model-serving-gpu",
+      "title": "模型服务与 GPU 超配：算到第 28 个词元，为什么要保存第 16 个附近的缓存？",
+      "summary": "vLLM 把滑窗保存位置对准抢占后真正能恢复的边界。评估超配要同时测回迁量和首词尾延迟。",
+      "sha256": "4d397a0d16b9ea911f798f1806b814c098b08410015489a6996a56e139af6def"
+    },
+    {
+      "id": "hardware-status",
+      "title": "硬件与算力平台：四张 B200 缩短词间隔，首词为何还要单测？",
+      "summary": "DeepSeek-V4.1 在单并发下的平均词间隔从 5.81 降到 3.94 毫秒，平均首词等待却从 111 变为 113 毫秒。",
+      "sha256": "20803265db7a5225e6f54f5f061857ccf0e8d70ab8120d5074358e9be75a4d3b"
+    },
+    {
+      "id": "model-architecture-status",
+      "title": "模型与架构：DeepSeek 前缀命中后，旧组号怎样导致查表出错？",
+      "summary": "vLLM 在重建 KV 时清除滑窗回放记录。另核 Qwen-Image-3.5 公告，日期存在冲突，正式权重待核。",
+      "sha256": "155634921e8dbf271742d2cb081b338f37a395b5009d8ab5d2b1abb50ce3ed68"
+    },
+    {
+      "id": "embodied-training",
+      "title": "制造业具身智能训练：SO-100 抓放视频，取四帧为何要转换整段？",
+      "summary": "LeRobot 在审方案保留解码和时间戳，只为可能入选的帧转换像素。单路顶视读取节省的时间还要在双相机训练中验证。",
+      "sha256": "7eda937811d70213d1c99a43cae56b3a99cbc07b42acc047d2bd26ad817ab343"
+    },
+    {
+      "id": "small-model-status",
+      "title": "前沿小模型：PaddleOCR-VL 省去占位串分词，整次识别快多少？",
+      "summary": "A10 并发 8 时，首词平均时延降幅中位数为 5.23%，整次请求仅为 0.81%。512 个裁片的一致性另由串行测试核对。",
+      "sha256": "01192b216bbabf769fb82f0f0a9e8b9a33f0b9bc638ff8f9852eb38033ff0e60"
+    },
+    {
+      "id": "inference-engines",
+      "title": "推理引擎每日变动：补齐压缩索引、缩小打分范围和合并专家传输",
+      "summary": "vLLM 修复非对齐预填充，SGLang 用候选槽位减轻打分工作，DeepInfer 的跨卡专家并行方案仍在审。",
+      "sha256": "5e820a478de8e12f35a4ba84be2f6e9a07693a5819ef68a68cb792a60bc32d8d"
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-vllm-pr-77906",
+      "event_key": "vllm-pr-77906",
+      "title": "抢占发生在第 28 个词元，恢复却要回到第 16 个",
+      "summary": "vLLM 将抢占卸载的起点对齐到各组共同可保存的边界。全注意力块长 16、滑窗块长 4、窗口长 8 时，只保留 [20,28) 会漏掉恢复所需的 [8,16)。Linux arm64 CPU 测试覆盖九种场景、两种保留策略，基线通过 7 项，修复后通过 18 项。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77906",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77906/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-76573",
+      "event_key": "vllm-pr-76573",
+      "title": "B200 解码词间时延下降，首词仍要 113 毫秒",
+      "summary": "vLLM 放行 SM100 的可选低延迟解码。4 张 B200、DeepSeek-V4.1-Flash-1214、TP4、DSpark 推测 5 词元，8k 输入加 1k 输出。nightly 4e761c0c 默认配置对补丁加专用后端，单并发平均词间时延从 5.81 降至 3.94 毫秒，平均首词从 111 变为 113 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76573",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/76573/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-77604",
+      "event_key": "vllm-pr-77604",
+      "title": "前缀命中后答错，错在缓存重建前记住的组号",
+      "summary": "vLLM 在重新绑定缓存时清除滑窗回放元数据。DeepSeek-V4.1-Flash-1214 第二流水段从估算时 22 组变成服务时 9 组，旧编号 0 指向滑窗，可复用前缀在组 7。H100 80GB 八卡 TP4 PP2，合成查表的键和值跨过位置 320 时，两轮命中合计答对数从 15/256 升至 256/256。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77604",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77604/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status"
+    },
+    {
+      "id": "2026-12-31-lerobot-pr-5944",
+      "event_key": "lerobot-pr-5944",
+      "title": "SO-100 抓放数据读取只转换可能入选的帧",
+      "summary": "LeRobot 在审改动保留 PyAV 解码和最近邻选帧，用二分查找筛掉时间容差外的像素转换。macOS arm64，单 Torch 线程，顶视同一视频的 24 处各读三遍。跨一秒取四帧，含哈希的耗时中位数由 489 降至 384 毫秒，输出哈希一致。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5944",
+        "https://api.github.com/repos/huggingface/lerobot/pulls/5944/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-78897",
+      "event_key": "vllm-pr-78897",
+      "title": "跳过临时占位符分词，OCR 首词提速多于整次请求",
+      "summary": "vLLM 的原生处理器省去临时图像占位串的分词，保留真实提示。PaddleOCR-VL-1.8 单卡 A10、BF16、TP1，八轮配对平均时延降幅的中位数在并发 1 和 8 时分别为首词 2.96% 和 5.23%、端到端 1.48% 和 0.81%。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78897",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78897/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-63471",
+      "event_key": "vllm-pr-63471",
+      "title": "GLM-5.3-Flash 在第七号位置续写时找回前三个键",
+      "summary": "vLLM 为每四个键生成一条压缩索引。预填充从位置 7 开始时，先检查批内槽位连续性，再从本请求缓存尾部补齐位置 4 至 6，防止漏写或混入相邻请求的键和门分数。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/63471",
+        "https://api.github.com/repos/vllm-project/vllm/pulls/63471/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-31-sglang-pr-63150",
+      "event_key": "sglang-pr-63150",
+      "title": "H200 只给候选块打分，短行仍要留意额外显存",
+      "summary": "SGLang 在 DeepSeek-V4.1-Flash 的 Hopper 非推测验证解码路径，把第 20 层候选槽位交给第 24、28、32、36 层。单 H200，64 行每行可见 65536 位置，上限 131072，SGLang top-k 五层打分到写回从 1644.5 降至 610.9 微秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63150",
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63150/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    },
+    {
+      "id": "2026-12-31-deepinfer-pr-449",
+      "event_key": "deepinfer-pr-449",
+      "title": "DeepInfer 提议让发往同一张卡的专家共用一次激活传输",
+      "summary": "SM120 MegaMoE EP 在审提案合并派发、专家运算和归并。单机 RTX PRO 6000 Blackwell Server Edition，MXFP4 权重与 MXFP8 激活，预填充单层 CUDA 图相对 Cake 的 12 档批量时延降幅中位数，EP4 为 42.00%，EP8 为 37.23%。",
+      "source_urls": [
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls/449",
+        "https://api.github.com/repos/deepseek-ai/DeepInfer/pulls/449/files?per_page=100"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines"
+    }
+  ],
+  "images": [
+    {
+      "path": "assets/overview.png",
+      "sha256": "4e7c2e991f4fbbde8706e652e2238ac1d5c640b27835c5944a9be5c22e26c442",
+      "alt": "部分晨报，架构渠道未查全。vLLM 抢占卸载时要从可恢复位置保存滑窗，B200 单并发解码加快，DeepSeek 修正前缀回放。LeRobot 提议减少转帧，OCR 原生处理器省去占位串分词，SGLang 在 H200 非验证解码时缩小打分范围。"
+    }
+  ],
+  "poster": "assets/overview.png"
+}
