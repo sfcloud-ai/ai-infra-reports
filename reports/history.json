@@ -5112,6 +5112,70 @@
       "revision": 1,
       "fingerprint": "930b83417ecfe522afce77d7fdbb66291dd8bbdb41ab49bfd1c8621912717bfb",
       "content_sha256": "46d74dda43fe4c87131a1568378ec7768cca6863b91a9fde17bd0061c80aa8da"
+    },
+    {
+      "id": "2026-12-31-deepinfer-pr-449",
+      "event_key": "deepinfer-pr-449",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "362c08d9495a185ee2d3b2fdbc7024e64c2578516d5bc52dadcb55cf79826b90",
+      "content_sha256": "4bacadb28d5b45d573f9e7cc903a1a9ed1cf5784619ac503daea694e132edf38"
+    },
+    {
+      "id": "2026-12-31-lerobot-pr-5944",
+      "event_key": "lerobot-pr-5944",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "34b86c6f34f7c003962cfabc9ff46233083a55f09d209b204c3564b20c311aee",
+      "content_sha256": "6440d6cf068a42d03daada8ddc680d1f6fd3b00af501f3334d5e4aa550669142"
+    },
+    {
+      "id": "2026-12-31-sglang-pr-63150",
+      "event_key": "sglang-pr-63150",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "97d9ae22bd3ad1872a976939cd4f60b98e0020307f67d66fa76266d8ee39a95f",
+      "content_sha256": "fdd9692a3fa89e7d755d3dd6a794a2671091493a16bb7b0f7d119ab2bc81f068"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-63471",
+      "event_key": "vllm-pr-63471",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "d073ed1042f08800d18fcca2f466211afbab2589e348a62ea8f5a35420871246",
+      "content_sha256": "60db0ebcaa5a79678885c192965111abcf9858719d31a1cbf1542823b5c05bc7"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-76573",
+      "event_key": "vllm-pr-76573",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "48b3d4dd636f28634fca6a7f0a5b9ea8b1b937467325dd4bc08bdd29666eeded",
+      "content_sha256": "339078cb6771584bf7a67e67fa5957846c4dfd893e64c494b539945bdf3e4669"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-77604",
+      "event_key": "vllm-pr-77604",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "37be627eb3633d9b5b9cb0b00d101b23ba33f2ec0491b8d621f0d1f59de51a0f",
+      "content_sha256": "9926096637e272cf61c6d651e1956cedff84ad7761d3ff7439e6499a78723d66"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-77906",
+      "event_key": "vllm-pr-77906",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "cb0758f131b76b20e1b2986106c85093b48f11743018b2ce8a2bc3d794b6d6b4",
+      "content_sha256": "510fed186b607f4bb31965ca176eee84593b745c60cd303c212c86478f7be6d1"
+    },
+    {
+      "id": "2026-12-31-vllm-pr-78897",
+      "event_key": "vllm-pr-78897",
+      "date": "2026-12-31",
+      "revision": 1,
+      "fingerprint": "0aaa7c999314f9881630269aaae531bc76b8b071afbd2df58e31798691363f16",
+      "content_sha256": "31fd9fea69005d30149cb76643cd1147b71b8bb3335300c089a310714fa326b3"
     }
   ]
 }
