@@ -3877,6 +3877,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2026-12-31/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2027-01-01",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2027-01-01",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。GLM 博客原入口与 RoBOReL 全文返回 404，具身与引擎列表和跨仓检索未查全。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "缓存命中 224 个词元，为什么只能从第 128 个继续？",
+          "summary": "vLLM 修正混合模型的 Mamba 回载位置，另为短提示补存滑动窗口，并让文件系统直写支持按抢占保存。",
+          "sha256": "eb2113f8721be962639b90742776d2069bbddba124ab388c52c1b6070b362920",
+          "path": "reports/2027-01-01/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "B200 长提示解码，把两级流水加到五级",
+          "summary": "SGLang 在 Blackwell 上为小批量分组查询注意力增加流水级数。并发 2 的长目录问答输出吞吐提高 10.48%。",
+          "sha256": "aa91e9ab878f98ca80acb0dccbceebccc22060515613588ad41781deab62af31",
+          "path": "reports/2027-01-01/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "Qwen4 的 NVFP4 嵌入表，怎样边查边解码？",
+          "summary": "SGLang 让 Qwen4-Exp 同时加载打包权重和缩放因子。H100 上测到的 5.06 倍加速只覆盖一次查表。",
+          "sha256": "7a9267ebad4a06e9744623b9cbbbbc5da07ead67849d88ea6f7e2d4238f0a081",
+          "path": "reports/2027-01-01/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "同样是插装，仿真控制与实机适应各验证了什么？",
+          "summary": "72 小时回看两篇论文。GraphSim 用仿真器做状态估计和控制，RoBOReL 摘要报告实机插装，全文入口未能读取。",
+          "sha256": "37283dd18c3be434607696c77d1e08cd427d12f9329b74da011f824bad9f406d",
+          "path": "reports/2027-01-01/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "H100 开启批次不变模式后，Qwen3 的专家内核怎样选分块？",
+          "summary": "vLLM 为 Hopper 增加固定的 FP8 专家配置。并发 32 下，长输出看输出吞吐，长输入看总吞吐。",
+          "sha256": "426836875f6528eedfc050cbf8d43b83bb66381ad0b842f1ba91130c98f47d00",
+          "path": "reports/2027-01-01/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "相同层号指向不同缓存，Mooncake 如何区分？",
+          "summary": "SGLang 把注意力类型纳入缓存键，并在映射 Qwen3 权重快照后检查专家布局。vLLM 三项卸载改动另页详述。",
+          "sha256": "0397aa674ca7ca066893d731aaab9f694b647c929d6ff1888fcea0992292e721",
+          "path": "reports/2027-01-01/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2027-01-01/"
     }
   ],
   "entries": [
@@ -13319,6 +13372,147 @@
       "article_id": "inference-engines",
       "fingerprint": "362c08d9495a185ee2d3b2fdbc7024e64c2578516d5bc52dadcb55cf79826b90",
       "date": "2026-12-31",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-vllm-pr-79134",
+      "event_key": "vllm-pr-79134",
+      "title": "Mamba 回载对齐到已保存状态",
+      "summary": "变基前 22 条贪心提示部分淘汰后，与冷跑不同的答案由 15 条降至 6 条，无淘汰对照也有 7 条不同。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/79134/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "18b9b0bf736ab8feec66ee4ec3d07a451e00b47921a6633a63c961be14940b05",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-vllm-pr-78273",
+      "event_key": "vllm-pr-78273",
+      "title": "短提示在解码跨界后补存滑动窗口",
+      "summary": "按计算写回时复查最后对齐边界，源页缺失或已被复用就放弃该窗口。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78273/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "34cb6ff8542c53194304f89fbee8abe0ac4bf0130f602dc4a1e26a09d36cabba",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-vllm-pr-79158",
+      "event_key": "vllm-pr-79158",
+      "title": "文件系统直写可按抢占保存 KV",
+      "summary": "FSOffloadingSpec 新增抢占触发，筛选待写块并去除重复键。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/79158/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "53676abb6fa31ad963e86b2715065cb33866c6f862dd994adf747fd0bae95395",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-sglang-pr-61058",
+      "event_key": "sglang-pr-61058",
+      "title": "Blackwell 小批量 GQA 解码采用五级流水",
+      "summary": "单张 B200 长目录问答并发 2，输出从 65.75 升至 72.63 词元/秒，48 条序列中 47 条完全相同。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/61058/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "08631767c97877ec8af66279f0aa8a15a3121540e61a4916deab9ce2c4fb8150",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-sglang-pr-63253",
+      "event_key": "sglang-pr-63253",
+      "title": "Qwen4-Exp 加载打包的 NVFP4 嵌入表",
+      "summary": "H100 PCIe 上批量 64、8 头、头宽 128，PLE 解码查表耗时从 202.0 降至 39.9 微秒，仅为内核对照。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63253/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "0bb8ec493ef421619e9a40ba90c5724af7d711a1f923811c9c08b1b434e14496",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-embodied-coverage-20270101",
+      "event_key": "embodied-coverage-20270101",
+      "title": "具身检索与插装论文回看",
+      "summary": "72 小时定向查询两页共 36 个不同编号。GraphSim 为模拟插装，RoBOReL 的实机证据只读到摘要。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.46184v1",
+        "https://arxiv.org/abs/2612.49119v1",
+        "https://arxiv.org/html/2612.49119v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612282220+TO+202612312220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612282220+TO+202612312220%5D&sortBy=submittedDate&sortOrder=descending&start=30",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612302220+TO+202612312220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "3289d30b2bdb0dfef201758a3352ff7a4bb6a9b52c401e536c8e665c92fffbca",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-vllm-pr-78510",
+      "event_key": "vllm-pr-78510",
+      "title": "Hopper 批次不变模式增加 FP8 专家配置",
+      "summary": "H100 单卡并发 32，随机输入 128、输出 512，输出吞吐从 1,744 增至 2,092 词元/秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78510/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "0785935be3c5dd6e5b9f986c00adaf65e5b6c690efe02f0aa136432702f94e09",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-sglang-pr-55543",
+      "event_key": "sglang-pr-55543",
+      "title": "Mooncake 区分完整注意力和滑窗缓存",
+      "summary": "PP1 混合池按注意力类型隔离键。每秩每池每页仅一块时，合并 K、V 可使对象数减半。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/55543/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "0fee7d9bceab55eb5621f7b3db8f3716fa3087bbb556240f9aee54704b1b4011",
+      "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-01-sglang-pr-63205",
+      "event_key": "sglang-pr-63205",
+      "title": "Qwen3 快照检查静态专家布局",
+      "summary": "CUDA 未量化 FP16 和 BF16 快照按模型类核对布局，MoE 需固定放置和标准分发器。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63205/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "45c8932e7d355c0f998efc24bb4a234b098fbeebce18d021809f13b3d20f8c27",
+      "date": "2027-01-01",
       "revision": 1
     }
   ]
