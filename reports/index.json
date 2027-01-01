@@ -3930,6 +3930,59 @@
       ],
       "poster": "assets/overview.png",
       "path": "reports/2027-01-01/"
+    },
+    {
+      "schema_version": "1.0",
+      "date": "2027-01-02",
+      "revision": 1,
+      "title": "AI Infra 晨报｜2027-01-02",
+      "subtitle": "部分晨报｜覆盖缺口：架构、具身、引擎。GLM 博客索引返回404，已查两处官方备用。具身、引擎和跨仓检索仅覆盖已读范围。",
+      "articles": [
+        {
+          "id": "model-serving-gpu",
+          "title": "新请求读对了，为什么下次复用却会拿到错误的 KV？",
+          "summary": "vLLM 在对端写入前等待仍在读取旧块的任务。SGLang 把锁页主机快照和传输重叠纳入扩散模型驻留规划。",
+          "sha256": "979ff5b2e3c31521ef813ab231ff998a1cc942e23faf37a3204bc4bbb3b09f70",
+          "path": "reports/2027-01-02/articles/model-serving-gpu.md"
+        },
+        {
+          "id": "hardware-status",
+          "title": "MI455X 启动 DeepSeek-V4.1-Flash，缺的是哪两条内核路径？",
+          "summary": "SGLang 为 gfx1250 调整块 FP8 的缩放格式和 FP4 索引缓存。四卡实测把准确性与模拟接受长度的测速分开。",
+          "sha256": "d95ad2985346e0e73c9ffaa2efaf9620ff17d3702932f8e01a741d10c94be90b",
+          "path": "reports/2027-01-02/articles/hardware-status.md"
+        },
+        {
+          "id": "model-architecture-status",
+          "title": "提前搬运 Qwen4 专家权重，该让哪一层预测？",
+          "summary": "SGLang 改用下一层的混合方式读取当前四路残差。RTX 5080 早期单请求对照中，复制利用率从 43.1% 升至 63.1%。",
+          "sha256": "f56bd0db796bf7a6360d91c7fc69c3cc004db549760c4da36fa72533848c69f9",
+          "path": "reports/2027-01-02/articles/model-architecture-status.md"
+        },
+        {
+          "id": "embodied-training",
+          "title": "失败动作回放到哪一步，机器人才能学会纠错？",
+          "summary": "72 小时回看三篇论文。RoboITT 分别从失误前和失误发生时接管，另两项研究利用连续监督与负例减少偏移。",
+          "sha256": "3a2c01ac055b10af4b3bd088d0b7a4bde9c7eca3e32aae0e616f02e7afe52886",
+          "path": "reports/2027-01-02/articles/embodied-training.md"
+        },
+        {
+          "id": "small-model-status",
+          "title": "RTX 5090 同时跑四个请求，Qwen4 每步解码缩短约 11%",
+          "summary": "SGLang 放宽已有小批量内核的分派条件。多请求可以合用 16 行以内的路径，单请求无草稿时仍为 5.24 毫秒。",
+          "sha256": "9faf37bcd30e80ae4571353e93624141b3d2afbfb830ab32464ad50eba07e17f",
+          "path": "reports/2027-01-02/articles/small-model-status.md"
+        },
+        {
+          "id": "inference-engines",
+          "title": "暂停服务保留请求，为什么清不掉 KV 缓存？",
+          "summary": "vLLM 在清缓存前排空加载，恢复后重新查找 KV。二级存储插件也能继承写入失败时的背压设置。",
+          "sha256": "e136c6e2844c874997aff56b9e244fad8540ec7dc4932728550fc2a0d6e3a534",
+          "path": "reports/2027-01-02/articles/inference-engines.md"
+        }
+      ],
+      "poster": "assets/overview.png",
+      "path": "reports/2027-01-02/"
     }
   ],
   "entries": [
@@ -13513,6 +13566,135 @@
       "article_id": "inference-engines",
       "fingerprint": "45c8932e7d355c0f998efc24bb4a234b098fbeebce18d021809f13b3d20f8c27",
       "date": "2027-01-01",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-vllm-pr-78797",
+      "event_key": "vllm-pr-78797",
+      "title": "对端写入前检查仍在读取旧块的任务",
+      "summary": "双 A100 复现缓存副本污染。另用三张卡强制复用每秩 62/64 块，派发步耗时增量中位数为 5.55 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78797/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "5a29f1184750d0f6fa2b2f206b1a335db9f84e11abbdc08a03d0efdce5726437",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-sglang-pr-63789",
+      "event_key": "sglang-pr-63789",
+      "title": "扩散模型驻留规划计入主机快照",
+      "summary": "锁页快照可省去组件退出时的回写，逐层预取按未被计算遮盖的传输时间估算。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63789/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-serving-gpu",
+      "fingerprint": "ea4223602958f4d2f7783ddb4e1749a4f362da8b6074289b7f8799f736548582",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-sglang-pr-63442",
+      "event_key": "sglang-pr-63442",
+      "title": "MI455X 补齐块 FP8 和 FP4 索引路径",
+      "summary": "四张 MI455X、TP4、关闭 monokernel，77fc09be50 上真实接受的 GSM8K 得分为 0.898，测速另用模拟接受长度。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/63442/files?per_page=100",
+        "https://api.github.com/repositories/740303686/pulls?direction=desc&page=2&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "hardware-status",
+      "fingerprint": "61a9cbde80bc5a5d3f209e22e7b28000da295a8b6456a8385cd5680893934d45",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-sglang-pr-59402",
+      "event_key": "sglang-pr-59402",
+      "title": "Qwen4 用下一层的混合方式预测专家",
+      "summary": "RTX 5080 早期单请求、无 NEXTN 对照中复制利用率从 43.1% 升至 63.1%，最终基线未复测。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/59402/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "model-architecture-status",
+      "fingerprint": "f5b15e1afd6616bd35cb3a2ead993ff49eb3f53e356b66a30e229f4faa997399",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-embodied-coverage-20270102",
+      "event_key": "embodied-coverage-20270102",
+      "title": "具身检索与三篇纠错论文回看",
+      "summary": "主窗定向查询返回 0 条。72 小时回看中，RoboITT 分列五项实机与 50 项仿真任务。",
+      "source_urls": [
+        "https://api.github.com/repos/huggingface/lerobot/pulls?direction=desc&per_page=100&sort=updated&state=closed",
+        "https://arxiv.org/abs/2612.50536v1",
+        "https://arxiv.org/abs/2612.51021v1",
+        "https://arxiv.org/abs/2612.51119v1",
+        "https://arxiv.org/html/2612.50536v1",
+        "https://arxiv.org/html/2612.51021v1",
+        "https://arxiv.org/html/2612.51119v1",
+        "https://arxiv.org/list/cs.RO/recent",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612292220+TO+202701012220%5D&sortBy=submittedDate&sortOrder=descending&start=0",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612292220+TO+202701012220%5D&sortBy=submittedDate&sortOrder=descending&start=30",
+        "https://export.arxiv.org/api/query?max_results=30&search_query=%28cat%3Acs.RO+AND+%28all%3A%22robot+manipulation%22+OR+all%3A%22robot+learning%22+OR+all%3A%22vision+language+action%22%29%29+AND+submittedDate%3A%5B202612312220+TO+202701012220%5D&sortBy=submittedDate&sortOrder=descending&start=0"
+      ],
+      "update_of": null,
+      "article_id": "embodied-training",
+      "fingerprint": "1ddaaa462f65b3f07f716a271b64a9b0618047e1a8bac31649118f69cded85a4",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-sglang-pr-62891",
+      "event_key": "sglang-pr-62891",
+      "title": "SM120 小批量分派放宽到多请求合计 16 行",
+      "summary": "单张 RTX 5090、Qwen4 无草稿四请求时，解码步中位数由约 7.2 降至 6.41 毫秒，单请求仍为 5.24 毫秒。",
+      "source_urls": [
+        "https://api.github.com/repos/sgl-project/sglang/pulls/62891/files?per_page=100",
+        "https://api.github.com/repos/sgl-project/sglang/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "small-model-status",
+      "fingerprint": "ac7bca3fc1194c46515a974d8e19fdd5e4c96ec35dda79cd42e09207624b314e",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-vllm-pr-77969",
+      "event_key": "vllm-pr-77969",
+      "title": "保留请求并清缓存时先等待 KV 加载",
+      "summary": "已完成加载的等待请求也纳入抢占。恢复后保留生成词元，重新查找 KV。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/77969/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "6057de67919eb14351b839b1b0c8bb20dc7f05557cf04cd4ea71fd0a6fa6d585",
+      "date": "2027-01-02",
+      "revision": 1
+    },
+    {
+      "id": "2027-01-02-vllm-pr-78591",
+      "event_key": "vllm-pr-78591",
+      "title": "二级存储子类可继承背压设置",
+      "summary": "文件系统子类与 Metal 插件在第三次失败回调时触发背压，显式配置仍优先。",
+      "source_urls": [
+        "https://api.github.com/repos/vllm-project/vllm/pulls/78591/files?per_page=100",
+        "https://api.github.com/repos/vllm-project/vllm/pulls?direction=desc&per_page=100&sort=updated&state=closed"
+      ],
+      "update_of": null,
+      "article_id": "inference-engines",
+      "fingerprint": "aace70a69a29eda6630f4178c1932aed844a526f403e514dad37e4edc7f6f45e",
+      "date": "2027-01-02",
       "revision": 1
     }
   ]
